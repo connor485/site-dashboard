@@ -35,6 +35,3 @@ To add a site, add it to `src/sites.ts` and repeat step 4 for its property.
 saves each one to the `leads` table and emails it. Deploy it from this repo with root directory `/` and deploy command
 `npx wrangler deploy -c forms/wrangler.jsonc`. It must stay public: do not put Cloudflare Access in front of it.
 
-## The hologram
-
-`ui/scene.js` is the 3D view. After changing it, run `npm run build`, which writes `public/scene.js`; commit both.
