@@ -28,7 +28,7 @@ function lead(t) {
   const { now, was, days } = t, p = was.real ? Math.round((now.real - was.real) / was.real * 100) : null;
   if (!t.live.length) { $('#headline').textContent = 'No traffic data yet'; $('#sub').textContent = 'The table below fills in as soon as Google reports the first visits.'; return; }
   const move = p === null || was.real < 10 ? plural(now.real, 'real visit') : Math.abs(p) < 5 ? 'Real traffic is flat' : `Real traffic is ${p > 0 ? 'up' : 'down'} ${fmt(Math.abs(p))}%`;
-  $('#headline').textContent = now.leads ? `${move}, with ${plural(now.leads, 'lead')}` : `${move}, with no leads yet`;
+  $('#headline').textContent = now.leads ? `${move}, with ${plural(now.leads, 'lead')}` : `${move}, with no leads recorded`;
   $('#sub').textContent = `${plural(now.real, 'real visit')} across ${plural(t.live.length, 'site')} from ${day(days[0].date)} to ${day(days.at(-1).date)}, compared with ${fmt(was.real)} in the ${ui.days} days before.`;
   $('#stamp').textContent = `Updated ${new Date(Math.max(...t.live.map(s => s.updatedAt))).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
 }
@@ -47,7 +47,7 @@ function kpis({ now, was, live }) {
 
 function notes({ now, days, live }) {
   const out = [], by = [...live].sort((a, b) => b.current.real - a.current.real), top = by[0];
-  if (!now.leads) out.push([`${now.intent ? 'Interest has not turned into leads' : 'Nobody has made contact'}`, now.intent ? `${plural(now.intent, 'visitor')} started contact or checkout, but none finished.` : 'No one sent a form, booked a call or started checkout in this period.']);
+  if (!now.leads) out.push([`${now.intent ? 'Interest has not turned into leads' : 'No contact recorded'}`, now.intent ? `${plural(now.intent, 'visitor')} started contact or checkout, but none finished.` : `No form, booking or checkout was recorded.${days[0].date < '2026-12-25' ? ' Solara Pro and connorhaney.com only began tracking these on Dec 25.' : ''}`]);
   else { const best = [...live].sort((a, b) => b.current.leads - a.current.leads)[0]; out.push([`${best.name} brings the leads`, `${fmt(best.current.leads)} of ${plural(now.leads, 'lead')} came from ${best.name}.`]); }
   if (top?.current.real && live.length > 1) out.push([`${top.name} drives ${pct(top.current.real, now.real)}% of real visits`, `${fmt(top.current.real)} of ${fmt(now.real)}. ${by[1].current.real ? `${by[1].name} is next with ${fmt(by[1].current.real)}.` : 'The other sites had none.'}`]);
   const junk = now.sessions - now.real;
