@@ -52,7 +52,7 @@ function notes({ now, days, live }) {
   else { const best = [...live].sort((a, b) => b.current.leads - a.current.leads)[0]; out.push([`${best.name} brings the leads`, `${fmt(best.current.leads)} of ${plural(now.leads, 'lead')} came from ${best.name}.`]); }
   if (top?.current.real && live.length > 1) out.push([`${top.name} drives ${pct(top.current.real, now.real)}% of real visits`, `${fmt(top.current.real)} of ${fmt(now.real)}. ${by[1].current.real ? `${by[1].name} is next with ${fmt(by[1].current.real)}.` : 'The other sites had none.'}`]);
   const junk = now.sessions - now.real;
-  if (junk > now.real) out.push([`${pct(junk, now.sessions)}% of traffic is noise`, `${fmt(junk)} of ${plural(now.sessions, 'visit')} looked like bots or left within seconds. They are left out of the real numbers.`]);
+  if (junk > now.real) out.push([`${pct(junk, now.sessions)}% of traffic is noise`, `${fmt(junk)} of ${plural(now.sessions, 'visit')} were bots, from outside the US, or gone within seconds. They are left out of the real numbers.`]);
   const seen = live.flatMap(s => s.sources), all = seen.reduce((n, x) => n + x.value, 0), blind = seen.filter(x => /^\((direct|not set)\)/.test(x.name)).reduce((n, x) => n + x.value, 0);
   if (all && blind / all >= .5) out.push([`${pct(blind, all)}% of real visits have no known source`, 'They typed the address or used an untagged link. Tagged links in emails and posts would show what is working.']);
   const peak = days.reduce((a, b) => b.real > a.real ? b : a);
@@ -117,7 +117,7 @@ function pair(t) {
   const n = ui.days, size = n === 7 ? 1 : n === 30 ? 5 : 10, all = t.days.map((_, i) => ui.data.sites.reduce((k, s) => k + s.series[i].sessions, 0));
   columns($('#mix'), Array.from({ length: n / size | 0 }, (_, k) => {
     const from = k * size, to = from + size - 1, sum = f => { let c = 0; for (let i = from; i <= to; i++) c += f(i); return c; }, real = sum(i => t.days[i].real), noise = Math.max(0, sum(i => all[i]) - real);
-    return { label: day(t.days[from].date), title: size > 1 ? `${day(t.days[from].date)} to ${day(t.days[to].date)}` : day(t.days[from].date, { weekday: 'short', month: 'short', day: 'numeric' }), above: real + noise ? `${pct(real, real + noise)}%` : '', parts: [['Real visits', real, '#0c2340'], ['Bots or left at once', noise, '#c3ccd8']] };
+    return { label: day(t.days[from].date), title: size > 1 ? `${day(t.days[from].date)} to ${day(t.days[to].date)}` : day(t.days[from].date, { weekday: 'short', month: 'short', day: 'numeric' }), above: real + noise ? `${pct(real, real + noise)}%` : '', parts: [['Real visits', real, '#0c2340'], ['Not counted as real', noise, '#c3ccd8']] };
   }), 'Real visits and noise over time');
   const sites = t.live.filter(s => s.current.real), week = Array.from({ length: 7 }, () => sites.map(() => 0));
   t.days.forEach((d, i) => { const k = (new Date(d.date + 'T12:00:00Z').getUTCDay() + 6) % 7; sites.forEach((s, j) => { week[k][j] += s.series[i].real; }); });
@@ -140,7 +140,7 @@ function table({ now }) {
   const row = s => { const c = s.current; return `<tr data-id="${s.id}" ${s.id === ui.site ? 'data-on' : ''} style="--c:${s.color}"><td><button class="site key" aria-pressed="${s.id === ui.site}">${esc(s.name)}</button></td>` + (!s.hasData || !c.sessions && !s.previous.sessions && !s.today
     ? '<td colspan="8" class="none">Waiting for its first visits</td>'
     : `<td class="spark">${spark(s)}</td>` + cell('Real visits', fmt(c.real), 'big') + cell('Change', change(c.real, s.previous.real)) + cell('Share', pct(c.real, now.real) + '%', 'opt') + cell('All traffic', fmt(c.sessions)) + cell('Started contact', fmt(c.intent)) + cell('Leads', fmt(c.leads)) + cell('Today', fmt(s.today))) + '</tr>'; };
-  $('#sites').innerHTML = `<table><thead><tr><th>Site</th><th class="spark">Real visits by day</th><th title="Stayed over 10 seconds, saw a second page or made contact, and did not come from a data center">Real visits</th><th>Change</th><th class="opt">Share</th><th>All traffic</th><th>Started contact</th><th>Leads</th><th>Today</th></tr></thead><tbody>${ui.data.sites.map(row).join('')}</tbody></table>`;
+  $('#sites').innerHTML = `<table><thead><tr><th>Site</th><th class="spark">Real visits by day</th><th title="From the US, stayed over 10 seconds, saw a second page or made contact, and did not come from a data center">Real visits</th><th>Change</th><th class="opt">Share</th><th>All traffic</th><th>Started contact</th><th>Leads</th><th>Today</th></tr></thead><tbody>${ui.data.sites.map(row).join('')}</tbody></table>`;
 }
 
 const source = s => { const [a, b] = s.split(' / '); return a === '(direct)' ? 'Typed in or unknown' : a === '(not set)' ? 'Unknown' : b === 'organic' ? `${a[0].toUpperCase()}${a.slice(1)} search` : b === 'cpc' ? `${a[0].toUpperCase()}${a.slice(1)} ads` : a; };
@@ -207,7 +207,7 @@ function dense(focus) {
   $('#data').innerHTML = `${matrix}
     <div class="filter" role="group" aria-label="Show data for"><span>Below, show</span><button data-only="" aria-pressed="${!ui.only}">All sites</button>${all.map(s => `<button data-only="${s.id}" aria-pressed="${ui.only === s.id}">${esc(s.name)}</button>`).join('')}</div>
     ${ledger}${when}
-    <div class="two">${grid('source', 'Traffic sources', merge('source'), [label('Source', source), ...tail], first)}${grid('city', 'Cities', merge('city'), [label('City', known), ...tail], first, 'Boardman, The Dalles, Council Bluffs and Ashburn are data centers, so they count as bots.')}</div>
+    <div class="two">${grid('source', 'Traffic sources', merge('source'), [label('Source', source), ...tail], first)}${grid('city', 'Cities', merge('city'), [label('City', known), ...tail], first, 'Only US cities count as real. Boardman, The Dalles, Council Bluffs and Ashburn are data centers, so they count as bots.')}</div>
     <div class="two">${grid('page', 'Pages', pages, [label('Page', path), ...tail, ...(sites.length > 1 ? [['Site', r => r.s.name, r => td(dot(r.s))]] : [])], first)}
     <div>${grid('device', 'Devices', merge('device'), [label('Device', s => s ? s[0].toUpperCase() + s.slice(1) : 'Unknown'), ...tail], first)}${grid('contact', 'Contact and leads', contact, [['Action', r => r.label, r => td(esc(r.label))], ['Count', r => r.value, r => td(fmt(r.value), 'b')], ['Site', r => r.s.name, r => td(dot(r.s))]], first)}</div></div>`;
   document.querySelector('.ledger .scroll').scrollTop = keep;
@@ -223,12 +223,15 @@ function messages() {
 }
 
 const press = () => { document.querySelectorAll('nav a').forEach(a => a.hash === '#' + page() ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')); for (const k of ['days', 'view']) document.querySelectorAll(`[data-${k}]`).forEach(b => b.setAttribute('aria-pressed', b.dataset[k] === String(ui[k]))); };
+function skipLinks() {
+  $('#skip').innerHTML = `<b>Leave your own visits out.</b> Open each link once in every browser you use, including your phone: ${ui.data.sites.map(s => `<a href="${esc(s.url)}?skipme=1" target="_blank" rel="noopener noreferrer">${esc(s.name)}</a>`).join(', ')}.`;
+}
 function draw() {
   press(); if (!ui.data) return;
   const t = totals(), data = page() === 'data';
   $('#body').hidden = $('#lead').hidden = data; $('#data').hidden = !data; document.body.classList.toggle('dense', data);
   lead(t); if (data) return dense();
-  alerts(); kpis(t); chart(t); pair(t); notes(t); table(t); detail(); messages();
+  alerts(); kpis(t); chart(t); pair(t); notes(t); table(t); detail(); messages(); skipLinks();
 }
 async function load() {
   try {

@@ -82,6 +82,7 @@ a{color:var(--link);text-underline-offset:4px;text-decoration-thickness:1px}
 #messages summary{display:flex;flex-wrap:wrap;gap:4px 18px;justify-content:space-between;cursor:pointer}
 #messages summary span+span,.warn{color:var(--soft)}
 #messages p{white-space:pre-wrap;overflow-wrap:anywhere;max-width:70ch;margin:12px 0}
+#skip{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);color:var(--soft)}#skip b{color:var(--ink);font-weight:600}
 main{padding-bottom:88px}
 
 /* Data tab */

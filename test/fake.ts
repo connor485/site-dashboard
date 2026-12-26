@@ -61,7 +61,7 @@ export function install(w: World) {
     if (requests.length > 5) return ok({ error: 'too many' }, 400); // Google's real limit
     const raw = (v: number) => [Math.round(v * .88), v, Math.round(v * 1.7), Math.round(v * .46)].map(value => ({ value: String(value) }));
     const reports = requests.map((r: any) => {
-      const filtered = !!r.dimensionFilter?.notExpression, four = (v: number) => filtered ? [{ value: String(Math.round(v * .4)) }] : raw(v);
+      const filtered = r.dimensionFilter?.andGroup?.expressions[0].filter.stringFilter.value === 'US', four = (v: number) => filtered ? [{ value: String(Math.round(v * .4)) }] : raw(v);
       const dims = (r.dimensions ?? []).map((d: any) => d.name), rows: any[] = [];
       const span = (d: any) => { let n = 0; for (let i = ago(d.startDate); i >= ago(d.endDate); i--) n += w.visits(p, i); return n; };
       if (!dims.length) r.dateRanges.forEach((d: any) => { const v = span(d); if (v) rows.push({ dimensionValues: [{ value: d.name }], metricValues: four(v) }); });

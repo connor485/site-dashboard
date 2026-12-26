@@ -62,12 +62,16 @@ type Report = { rows?: Row[]; metadata?: { timeZone?: string } };
 const METRICS = ['totalUsers', 'sessions', 'screenPageViews', 'engagedSessions'].map(name => ({ name }));
 const totals = (r?: Row): Totals => { const [users, sessions, views, engaged] = (r?.metricValues ?? []).map(m => Number(m.value) || 0); return { users: users ?? 0, sessions: sessions ?? 0, views: views ?? 0, engaged: engaged ?? 0, real: 0 }; };
 // A likely real visit stayed over 10 seconds, saw a second page or did something that counts (GA4 calls that engaged),
-// and did not come from a cloud data center or a screen size that only automated browsers use.
+// came from the United States (the only place Connor sells), and did not come from a cloud data center
+// or a screen size that only automated browsers use.
 // Set from the December 2026 traffic: 61 of 220 Solara Pro visits came from Boardman (Amazon), none engaged.
 const BOT_CITIES = ['Boardman', 'The Dalles', 'Council Bluffs', 'Ashburn'];
 const BOT_SCREENS = ['800x600', '1024x1024', '1280x1200', '1280x1280', '1600x1200'];
 const inList = (fieldName: string, values: string[]) => ({ filter: { fieldName, inListFilter: { values } } });
-const REAL = { notExpression: { orGroup: { expressions: [inList('city', BOT_CITIES), inList('screenResolution', BOT_SCREENS)] } } };
+const REAL = { andGroup: { expressions: [
+  { filter: { fieldName: 'countryId', stringFilter: { value: 'US' } } },
+  { notExpression: { orGroup: { expressions: [inList('city', BOT_CITIES), inList('screenResolution', BOT_SCREENS)] } } },
+] } };
 const STAYED = [{ name: 'engagedSessions' }];
 const iso = (d: string) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
 
