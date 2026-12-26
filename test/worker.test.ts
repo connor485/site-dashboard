@@ -1,0 +1,81 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import worker, { report, syncAll } from '../src/index.ts';
+import { AUD, environment, install, pass, type World } from './fake.ts';
+
+console.log = console.error = () => {};
+const world = (o: Partial<World> = {}): World => { const w = { visits: () => 10, events: () => ({}), calls: [], ...o }; install(w); return w; };
+const get = async (env: any, path: string, token?: string, init: any = {}) => worker.fetch!(new Request('https://d.test' + path, { ...init, headers: { ...(token ? { 'cf-access-jwt-assertion': token } : {}), ...init.headers } }) as any, env, {} as any);
+
+test('nobody gets in without a valid Access pass, on any path', async () => {
+  world(); const env = environment();
+  for (const p of ['/', '/app.js', '/api/data', '/api/refresh']) assert.equal((await get(env, p)).status, 403);
+  const bad = { forged: await pass({}, true), expired: await pass({ exp: 1 }), wrongApp: await pass({ aud: ['x'] }), wrongTeam: await pass({ iss: 'https://evil.cloudflareaccess.com' }), junk: 'a.b.c' };
+  for (const [k, t] of Object.entries(bad)) assert.equal((await get(env, '/api/data', t)).status, 403, k);
+  assert.equal((await get(env, '/', await pass())).status, 200);
+});
+test('stays locked until Access details are filled in', async () => {
+  world();
+  assert.equal((await get(environment({ ACCESS_AUD: '' }), '/', await pass())).status, 403);
+  assert.equal((await get(environment({ ACCESS_TEAM_DOMAIN: '' }), '/', await pass({ aud: AUD }))).status, 403);
+});
+test('totals equal the sum of the daily chart, and today is kept separate', async () => {
+  const w = world({ visits: (_p, a) => a === 0 ? 999 : a <= 30 ? 10 : 4 }); const env = environment();
+  await syncAll(env); assert.equal(w.keyVerified, true);
+  for (const days of [7, 30, 90]) {
+    const s = (await report(env, days)).sites[0];
+    assert.equal(s.series.length, days); assert.equal(s.before.length, days);
+    assert.equal(s.series.reduce((n, d) => n + d.sessions, 0), s.current.sessions, `${days} current`);
+    assert.equal(s.before.reduce((n, d) => n + d.sessions, 0), s.previous.sessions, `${days} previous`);
+    assert.equal(s.today, 999);
+  }
+});
+test('Pearl Street property is found from its measurement ID, then remembered', async () => {
+  const w = world(); const env = environment();
+  await syncAll(env);
+  const row = env.DB.raw.prepare("SELECT * FROM sync WHERE site='pearlstreet'").get();
+  assert.equal(row.property_id, '222'); assert.equal(row.state, 'ok');
+  w.calls.length = 0; await syncAll(env);
+  assert.ok(!w.calls.some(c => c.includes('analyticsadmin')));
+});
+test('leads, intent and sales are counted apart and never doubled by later updates', async () => {
+  world({ events: (_p, a) => a === 3 ? { generate_lead: 2, booking_opened: 5, purchase: 1 } : a === 40 ? { form_submitted: 4 } : {} }); const env = environment();
+  await syncAll(env); await syncAll(env); await syncAll(env);
+  const s = (await report(env, 30)).sites[0];
+  assert.deepEqual([s.current.leads, s.current.intent, s.current.sales, s.previous.leads], [2, 5, 1, 4]);
+});
+test('a removed event disappears on the next update', async () => {
+  let n = 3; world({ events: (_p, a) => a === 2 && n ? { generate_lead: n } : {} }); const env = environment();
+  await syncAll(env); n = 0; await syncAll(env);
+  assert.equal((await report(env, 30)).sites[0].current.leads, 0);
+});
+test('flags a site whose tracking went quiet, but not one that is normally quiet', async () => {
+  world({ visits: (p, a) => p === '222' ? (a % 9 === 5 ? 1 : 0) : a <= 2 ? 0 : 12 }); const env = environment();
+  await syncAll(env); const r = await report(env, 30);
+  assert.equal(r.sites[0].state, 'silent'); assert.equal(r.sites[1].state, 'ok');
+});
+test('one site failing keeps its old numbers and does not affect the others', async () => {
+  let s = 200; world({ status: p => p === '222' ? s : 200 }); const env = environment();
+  await syncAll(env); s = 403; await syncAll(env);
+  const r = await report(env, 30);
+  assert.equal(r.sites[0].state, 'ok'); assert.equal(r.sites[1].state, 'setup'); assert.match(r.sites[1].message, /Viewer/); assert.equal(r.sites[1].current.sessions, 300);
+});
+test('says so when the hourly update stops', async () => {
+  world(); const env = environment(); await syncAll(env);
+  env.DB.raw.exec('UPDATE sync SET ok_at = ok_at - 14400000');
+  assert.match((await report(env, 30)).sites[0].message, /stopped/);
+});
+test('missing, broken and rejected keys each explain themselves without leaking', async () => {
+  const w = world(); let env = environment({ GA4_SERVICE_ACCOUNT: undefined });
+  await syncAll(env); assert.match((await report(env, 30)).sites[0].message, /GA4_SERVICE_ACCOUNT/);
+  env = environment({ GA4_SERVICE_ACCOUNT: 'secret-junk' }); await syncAll(env);
+  const m = (await report(env, 30)).sites[0].message; assert.match(m, /whole JSON/); assert.ok(!m.includes('secret-junk'));
+  w.tokenOk = false; env = environment(); await syncAll(env); assert.match((await report(env, 30)).sites[0].message, /rejected/);
+});
+test('update button needs the page header and cannot be hammered', async () => {
+  world(); const env = environment(), t = await pass();
+  assert.equal((await get(env, '/api/refresh', t, { method: 'POST' })).status, 403);
+  const go = () => get(env, '/api/refresh', t, { method: 'POST', headers: { 'x-dashboard': '1' } });
+  assert.equal((await go()).status, 200); assert.equal((await go()).status, 429);
+  assert.equal((await get(env, '/api/data?days=31', t)).status, 400);
+});

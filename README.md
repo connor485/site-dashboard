@@ -1,0 +1,30 @@
+# Site dashboard
+
+One private page showing visits and leads for every site. A Cloudflare Worker reads Google Analytics (GA4) each hour,
+keeps the history in a D1 database, and only answers people signed in through Cloudflare Access.
+
+- `src/sites.ts`: the sites, their colors, and which GA4 events count as a lead, a started contact or a sale.
+- `src/ga4.ts`: reads GA4. `src/access.ts`: checks the sign-in. `src/index.ts`: hourly update, report, routes.
+- `public/`: the page. No framework, no build step.
+
+    npm install
+    npm test            # the real Worker code against stand-ins for Google, Access and D1
+    npm run preview     # the page with made-up numbers at http://localhost:8788
+
+## Rules the tests protect
+
+1. No valid Access pass, no response, on every path. Blank Access settings mean locked.
+2. Period totals equal the sum of the daily chart. Today is shown separately and never compared.
+3. Leads, started contacts and sales are counted apart, and repeat updates never double them.
+4. One site failing never changes another site's numbers and never erases its own.
+
+## Setup
+
+1. Cloudflare: Workers, Create, connect this repo. Build command empty, deploy command `npx wrangler deploy`.
+2. Worker settings, Domains and Routes, workers.dev: turn on Cloudflare Access. Put the team domain
+   (`something.cloudflareaccess.com`) and the application audience (AUD) tag in `wrangler.jsonc` under `vars`.
+3. Google Cloud: enable the Google Analytics Data API and Admin API, create a service account, download its JSON key.
+4. GA4, Admin, Property access management: add the service account's email as Viewer on each property.
+5. Worker settings, Variables and Secrets: add secret `GA4_SERVICE_ACCOUNT` with the whole JSON file as its value.
+
+To add a site, add it to `src/sites.ts` and repeat step 4 for its property.

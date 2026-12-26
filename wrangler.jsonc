@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "site-dashboard",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Every request, page files included, goes through the login check in src/index.ts first.
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "site-dashboard", "database_id": "a0a2499e-cc45-4824-8bfd-8121fbeb7e04", "migrations_dir": "migrations" }
+  ],
+  "triggers": { "crons": ["7 * * * *"] },
+  "observability": { "enabled": true, "traces": { "enabled": true } },
+  // Cloudflare Access details. Not secret. Until both are filled in, the dashboard refuses every request.
+  "vars": { "ACCESS_TEAM_DOMAIN": "", "ACCESS_AUD": "" }
+  // Entered in the Cloudflare dashboard, never here: GA4_SERVICE_ACCOUNT, and nothing else.
+}

@@ -1,0 +1,78 @@
+// Stand-ins for Cloudflare D1, Cloudflare Access and Google, so the real Worker code runs end to end on a laptop.
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { addDays, dayIn } from '../src/index.ts';
+
+export function fakeD1() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8'));
+  const prepare = (sql: string) => {
+    let args: any[] = [];
+    const s: any = {
+      bind: (...a: any[]) => { args = a; return s; },
+      all: async () => ({ results: db.prepare(sql).all(...args) }),
+      first: async () => db.prepare(sql).get(...args) ?? null,
+      run: async () => db.prepare(sql).run(...args),
+    };
+    return s;
+  };
+  return { prepare, batch: async (l: any[]) => { db.exec('BEGIN'); try { for (const s of l) await s.run(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } }, raw: db } as any;
+}
+
+const rsa = { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' };
+export const TEAM = 'test.cloudflareaccess.com', AUD = 'aud-1';
+const access = await crypto.subtle.generateKey(rsa, true, ['sign', 'verify']) as CryptoKeyPair;
+const other = await crypto.subtle.generateKey(rsa, true, ['sign', 'verify']) as CryptoKeyPair;
+const google = await crypto.subtle.generateKey(rsa, true, ['sign', 'verify']) as CryptoKeyPair;
+const pem = Buffer.from(await crypto.subtle.exportKey('pkcs8', google.privateKey)).toString('base64');
+export const SERVICE_ACCOUNT = JSON.stringify({ client_email: 'dash@test.iam.gserviceaccount.com', private_key: `-----BEGIN PRIVATE KEY-----\n${pem}\n-----END PRIVATE KEY-----\n` });
+
+export async function pass(over: Record<string, unknown> = {}, forged = false) {
+  const p = [{ alg: 'RS256', kid: 'k1' }, { iss: `https://${TEAM}`, aud: [AUD], exp: Date.now() / 1000 + 600, ...over }].map(o => Buffer.from(JSON.stringify(o)).toString('base64url')).join('.');
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', (forged ? other : access).privateKey, new TextEncoder().encode(p));
+  return `${p}.${Buffer.from(sig).toString('base64url')}`;
+}
+
+// visits(property, daysAgo) and event(property, daysAgo) describe a made-up site.
+export type World = { visits: (p: string, ago: number) => number; events: (p: string, ago: number) => Record<string, number>; status?: (p: string) => number; calls: string[]; tokenOk?: boolean; keyVerified?: boolean };
+export function install(w: World) {
+  const today = dayIn('America/Denver', Date.now());
+  const ago = (s: string) => s === 'today' ? 0 : s === 'yesterday' ? 1 : parseInt(s);
+  globalThis.fetch = (async (input: any, init: any = {}) => {
+    const url = String(input); w.calls.push(url);
+    const ok = (b: unknown, status = 200) => Response.json(b, { status });
+    if (url === `https://${TEAM}/cdn-cgi/access/certs`) return ok({ keys: [{ ...(await crypto.subtle.exportKey('jwk', access.publicKey)), kid: 'k1' }] });
+    if (url === 'https://oauth2.googleapis.com/token') {
+      const [h, c, s] = String(init.body.get('assertion')).split('.');
+      w.keyVerified = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', google.publicKey, Buffer.from(s, 'base64url'), new TextEncoder().encode(`${h}.${c}`));
+      return w.tokenOk === false ? ok({ error: 'invalid_grant' }, 400) : ok({ access_token: 't' });
+    }
+    if (url.includes('/accountSummaries')) return ok({ accountSummaries: [{ propertySummaries: [{ property: 'properties/111' }, { property: 'properties/222' }] }] });
+    if (url.endsWith('/properties/111/dataStreams')) return ok({ dataStreams: [{ webStreamData: { measurementId: 'G-NOTTHIS' } }] });
+    if (url.endsWith('/properties/222/dataStreams')) return ok({ dataStreams: [{ webStreamData: { measurementId: 'G-67B9V6Z9G2' } }] });
+    const m = url.match(/properties\/(\d+):batchRunReports$/);
+    if (!m) throw new Error('unexpected request ' + url);
+    const p = m[1], status = w.status?.(p) ?? 200;
+    if (status !== 200) return ok({ error: { status: 'X' } }, status);
+    const { requests } = JSON.parse(init.body);
+    if (requests.length > 5) return ok({ error: 'too many' }, 400); // Google's real limit
+    const four = (v: number) => [Math.round(v * .88), v, Math.round(v * 1.7), Math.round(v * .46)].map(value => ({ value: String(value) }));
+    const reports = requests.map((r: any) => {
+      const dims = (r.dimensions ?? []).map((d: any) => d.name), rows: any[] = [];
+      const span = (d: any) => { let n = 0; for (let i = ago(d.startDate); i >= ago(d.endDate); i--) n += w.visits(p, i); return n; };
+      if (!dims.length) r.dateRanges.forEach((d: any) => { const v = span(d); if (v) rows.push({ dimensionValues: [{ value: d.name }], metricValues: four(v) }); });
+      else if (dims[0] === 'date') for (let i = ago(r.dateRanges[0].startDate); i >= 0; i--) {
+        const date = addDays(today, -i).replaceAll('-', '');
+        if (dims.length === 1) { const v = w.visits(p, i); if (v) rows.push({ dimensionValues: [{ value: date }], metricValues: four(v) }); }
+        else for (const [name, c] of Object.entries(w.events(p, i))) if (r.dimensionFilter.filter.inListFilter.values.includes(name)) rows.push({ dimensionValues: [{ value: date }, { value: name }], metricValues: [{ value: String(c) }] });
+      } else {
+        const names = dims[0] === 'pagePath' ? ['/', '/installers/', '/insights/battery-storage-payback-2026/', '/contact/', '/owners/', '/about/'] : ['(direct) / (none)', 'google / organic', 'linkedin.com / referral', 'bing / organic', 'facebook.com / referral'];
+        const t = span(r.dateRanges[0]); names.forEach((value, i) => { const v = Math.round(t * [.44, .24, .14, .09, .05, .04][i]); if (v) rows.push({ dimensionValues: [{ value }], metricValues: [{ value: String(v) }] }); });
+      }
+      return { rows: rows.length ? rows : undefined, metadata: { timeZone: 'America/Denver' } };
+    });
+    return ok({ reports });
+  }) as any;
+}
+export const environment = (over = {}) => ({ DB: fakeD1(), ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, GA4_SERVICE_ACCOUNT: SERVICE_ACCOUNT,
+  ASSETS: { fetch: async () => new Response('page') }, ...over }) as any;

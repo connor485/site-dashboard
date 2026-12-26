@@ -1,0 +1,94 @@
+import { EVENTS, PERIODS } from './sites.ts';
+
+export class SyncError extends Error {
+  state: 'setup' | 'error';
+  constructor(state: 'setup' | 'error', message: string) { super(message); this.state = state; }
+}
+export type Totals = { users: number; sessions: number; views: number; engaged: number };
+export type Ranked = { name: string; value: number }[];
+export type Snapshot = { current: Totals; previous: Totals; sources: Ranked; pages: Ranked };
+export type Day = Totals & { date: string };
+export type Pull = { timeZone: string; days: Day[]; events: { date: string; name: string; count: number }[]; snapshots: Record<number, Snapshot> };
+
+const enc = new TextEncoder();
+const b64url = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(b as ArrayBuffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+export async function googleToken(secret: string): Promise<string> {
+  let sa: { client_email: string; private_key: string };
+  try { sa = JSON.parse(secret); if (!sa.client_email || !sa.private_key) throw 0; }
+  catch { throw new SyncError('setup', 'GA4_SERVICE_ACCOUNT is not a valid key file. Paste the whole JSON file.'); }
+  const now = Math.floor(Date.now() / 1000);
+  const body = [{ alg: 'RS256', typ: 'JWT' }, { iss: sa.client_email, scope: 'https://www.googleapis.com/auth/analytics.readonly', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 }]
+    .map(o => b64url(enc.encode(JSON.stringify(o)))).join('.');
+  const alg = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
+  const der = Uint8Array.from(atob(sa.private_key.replace(/-----[^-]+-----|\s/g, '')), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('pkcs8', der, alg, false, ['sign']);
+  const assertion = `${body}.${b64url(await crypto.subtle.sign(alg, key, enc.encode(body)))}`;
+  const res = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }) });
+  if (!res.ok) throw new SyncError('setup', 'Google rejected the service account key. It may have been deleted.');
+  return ((await res.json()) as { access_token: string }).access_token;
+}
+
+async function google<T>(token: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  if (res.ok) return (await res.json()) as T;
+  const detail = await res.text();
+  if (/SERVICE_DISABLED|has not been used in project/.test(detail)) throw new SyncError('setup', `Turn on the Google Analytics ${url.includes('admin') ? 'Admin' : 'Data'} API in the Google Cloud project that holds the service account.`);
+  if (res.status === 403) throw new SyncError('setup', 'Google says the dashboard cannot read this property. Add the service account as a Viewer in GA4.');
+  if (res.status === 429) throw new SyncError('error', 'Google Analytics is over its hourly quota. The next hourly update will try again.');
+  throw new SyncError('error', `Google Analytics returned an error (${res.status}).`);
+}
+
+// Finds the numeric property ID behind a G- measurement ID, among the properties the service account can see.
+export async function findProperty(token: string, measurementId: string): Promise<string> {
+  const api = 'https://analyticsadmin.googleapis.com/v1beta/';
+  let page = '';
+  do {
+    const r = await google<{ accountSummaries?: { propertySummaries?: { property: string }[] }[]; nextPageToken?: string }>(token, `${api}accountSummaries?pageSize=200&pageToken=${encodeURIComponent(page)}`);
+    for (const p of (r.accountSummaries ?? []).flatMap(a => a.propertySummaries ?? [])) {
+      const s = await google<{ dataStreams?: { webStreamData?: { measurementId?: string } }[] }>(token, `${api}${p.property}/dataStreams`);
+      if (s.dataStreams?.some(d => d.webStreamData?.measurementId === measurementId)) return p.property.replace('properties/', '');
+    }
+    page = r.nextPageToken ?? '';
+  } while (page);
+  throw new SyncError('setup', `The dashboard cannot see the GA4 property for ${measurementId}. Add the service account as a Viewer in GA4.`);
+}
+
+type Row = { dimensionValues?: { value: string }[]; metricValues: { value: string }[] };
+type Report = { rows?: Row[]; metadata?: { timeZone?: string } };
+const METRICS = ['totalUsers', 'sessions', 'screenPageViews', 'engagedSessions'].map(name => ({ name }));
+const totals = (r?: Row): Totals => { const [users, sessions, views, engaged] = (r?.metricValues ?? []).map(m => Number(m.value) || 0); return { users: users ?? 0, sessions: sessions ?? 0, views: views ?? 0, engaged: engaged ?? 0 }; };
+const iso = (d: string) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
+
+export async function pullGa4(token: string, property: string, backfillDays: number): Promise<Pull> {
+  const url = `https://analyticsdata.googleapis.com/v1beta/properties/${property}:batchRunReports`;
+  const run = async (requests: unknown[]) => (await google<{ reports: Report[] }>(token, url, { requests })).reports;
+  const recent = [{ startDate: `${backfillDays}daysAgo`, endDate: 'today' }];
+  // Compared periods are full days, ending yesterday, so a half-finished today never looks like a drop.
+  const span = (n: number) => [{ startDate: `${n}daysAgo`, endDate: 'yesterday', name: 'current' }];
+  const top = (dimension: string, n: number) => ({ dateRanges: span(n), dimensions: [{ name: dimension }], metrics: [{ name: 'sessions' }], orderBys: [{ metric: { metricName: 'sessions' }, desc: true }], limit: '8' });
+  const pages = (n: number) => ({ dateRanges: span(n), dimensions: [{ name: 'pagePath' }], metrics: [{ name: 'screenPageViews' }], orderBys: [{ metric: { metricName: 'screenPageViews' }, desc: true }], limit: '8' });
+
+  const [a, b, c] = await Promise.all([
+    run([
+      { dateRanges: recent, dimensions: [{ name: 'date' }], metrics: METRICS, limit: '1000' },
+      { dateRanges: recent, dimensions: [{ name: 'date' }, { name: 'eventName' }], metrics: [{ name: 'eventCount' }], limit: '10000',
+        dimensionFilter: { filter: { fieldName: 'eventName', inListFilter: { values: Object.keys(EVENTS) } } } },
+      ...PERIODS.map(n => ({ dateRanges: [...span(n), { startDate: `${n * 2}daysAgo`, endDate: `${n + 1}daysAgo`, name: 'previous' }], metrics: METRICS })),
+    ]),
+    run(PERIODS.map(n => top('sessionSourceMedium', n))),
+    run(PERIODS.map(n => pages(n))),
+  ]);
+  const ranked = (r: Report): Ranked => (r.rows ?? []).map(x => ({ name: x.dimensionValues![0].value, value: Number(x.metricValues[0].value) }));
+  const snapshots: Record<number, Snapshot> = {};
+  PERIODS.forEach((n, i) => {
+    const pick = (name: string) => totals(a[2 + i].rows?.find(r => r.dimensionValues?.at(-1)?.value === name));
+    snapshots[n] = { current: pick('current'), previous: pick('previous'), sources: ranked(b[i]), pages: ranked(c[i]) };
+  });
+  return {
+    timeZone: a[0].metadata?.timeZone ?? 'America/Denver',
+    days: (a[0].rows ?? []).map(r => ({ date: iso(r.dimensionValues![0].value), ...totals(r) })),
+    events: (a[1].rows ?? []).map(r => ({ date: iso(r.dimensionValues![0].value), name: r.dimensionValues![1].value, count: Number(r.metricValues[0].value) })),
+    snapshots,
+  };
+}
