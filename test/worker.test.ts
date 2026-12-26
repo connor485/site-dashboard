@@ -96,3 +96,8 @@ test('the breakdowns keep bots apart and follow the chosen period', async () => 
   assert.equal(b.mix!.source[0].real, b.sources[0].value); assert.ok(a.mix!.source[0].all < b.mix!.source[0].all);
   assert.equal(b.hours!.length, 168);
 });
+test('only links Connor tagged show up as tagged links', async () => {
+  world({ visits: () => 100 }); const env = environment(); await syncAll(env);
+  assert.deepEqual((await report(env, 30)).sites[0].tagged[0], { name: 'linkedin / social|battery-post', all: 360, real: 144 });
+  assert.ok(!(await report(env, 30)).sites[0].tagged.some(t => t.name.includes('(')));
+});

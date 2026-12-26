@@ -84,7 +84,7 @@ export async function report(env: E, days: number, now = Date.now()) {
       current: { ...(snap?.current ?? NONE), leads: count('lead', first, last), intent: count('intent', first, last), sales: count('sale', first, last) },
       previous: { ...(snap?.previous ?? NONE), leads: count('lead', prevFirst, addDays(first, -1)), intent: count('intent', prevFirst, addDays(first, -1)) },
       series: line(first), before: line(prevFirst),
-      sources: snap?.sources ?? [], pages: snap?.pages ?? [], mix: snap?.mix ?? null, hours: snap?.hours ?? null,
+      sources: snap?.sources ?? [], pages: snap?.pages ?? [], mix: snap?.mix ?? null, hours: snap?.hours ?? null, tagged: snap?.links ?? [],
       events: names.map(label => { const m = ev.filter(r => EVENTS[r.name].label === label && r.date >= first && r.date <= last); return { label, kind: EVENTS[m[0].name].kind, value: m.reduce((n, r) => n + r.count, 0) }; }),
     };
   });

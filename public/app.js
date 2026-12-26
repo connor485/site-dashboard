@@ -6,7 +6,7 @@ const plural = (n, one, many = one + 's') => `${fmt(n)}\u00a0${n === 1 ? one : m
 const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const ui = { days: +store.get('days', 30), view: store.get('view', 'total'), site: store.get('site', ''), data: null, only: '', sort: {} };
-const page = () => location.hash === '#data' ? 'data' : 'overview';
+const page = () => ['data', 'links'].find(p => location.hash === '#' + p) ?? 'overview';
 if (![7, 30, 90].includes(ui.days)) ui.days = 30;
 
 // Everything on the page reads from this: one line of totals, and each site's days.
@@ -143,7 +143,7 @@ function table({ now }) {
   $('#sites').innerHTML = `<table><thead><tr><th>Site</th><th class="spark">Real visits by day</th><th title="From the US, stayed over 10 seconds, saw a second page or made contact, and did not come from a data center">Real visits</th><th>Change</th><th class="opt">Share</th><th>All traffic</th><th>Started contact</th><th>Leads</th><th>Today</th></tr></thead><tbody>${ui.data.sites.map(row).join('')}</tbody></table>`;
 }
 
-const source = s => { const [a, b] = s.split(' / '); return a === '(direct)' ? 'Typed in or unknown' : a === '(not set)' ? 'Unknown' : b === 'organic' ? `${a[0].toUpperCase()}${a.slice(1)} search` : b === 'cpc' ? `${a[0].toUpperCase()}${a.slice(1)} ads` : a; };
+const source = s => { const known = WHERE.find(w => `${w[1]} / ${w[2]}` === s); if (known) return known[4] ?? known[0]; const [a, b] = s.split(' / '); return a === '(direct)' ? 'Typed in or unknown' : a === '(not set)' ? 'Unknown' : b === 'organic' ? `${a[0].toUpperCase()}${a.slice(1)} search` : b === 'cpc' ? `${a[0].toUpperCase()}${a.slice(1)} ads` : a; };
 const path = p => p === '/' ? 'Home page' : p;
 function bars(title, rows, empty) {
   const max = Math.max(1, ...rows.map(r => r.value));
@@ -156,6 +156,40 @@ function detail() {
   const funnel = [['All traffic', c.sessions], ['Real visits', c.real, c.sessions && `${pct(c.real, c.sessions)}% of traffic`], ['Started contact', c.intent], ['Leads', c.leads]].map(([name, value, note]) => ({ name, value, note }));
   el.innerHTML = `<div class="dh"><h2>${esc(s.name)}</h2>${links.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${t}</a>`).join('')}</div>
     <div class="cols">${bars('From visit to lead', funnel, '')}${bars('Where real visits came from', s.sources.map(x => ({ ...x, name: source(x.name) })), none)}${bars('Pages real visitors saw', s.pages.map(x => ({ ...x, name: path(x.name) })), none)}</div>`;
+}
+
+// The Links tab. [name on screen, utm_source, utm_medium, default campaign, group name in reports]
+const WHERE = [['LinkedIn post', 'linkedin', 'social', 'post', 'LinkedIn'], ['LinkedIn profile', 'linkedin', 'social', 'profile', 'LinkedIn'], ['LinkedIn message', 'linkedin', 'social', 'message', 'LinkedIn'], ['Outreach email', 'outreach', 'email', 'outreach'], ['Email signature', 'signature', 'email', 'signature'], ['Newsletter', 'newsletter', 'email', 'newsletter'], ['Facebook post', 'facebook', 'social', 'post', 'Facebook'], ['Proposal or PDF', 'proposal', 'document', 'proposal'], ['QR code or print', 'print', 'qr', 'print']];
+const slug = s => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+function tag(site, path, where, campaign) {
+  const u = new URL('/' + path.trim().replace(/^https?:\/\/[^/]+/, '').replace(/^\/+/, ''), site.url);
+  u.searchParams.set('utm_source', where[1]); u.searchParams.set('utm_medium', where[2]); u.searchParams.set('utm_campaign', slug(campaign) || where[3]);
+  return u.href;
+}
+async function copy(text, b) {
+  const was = b.textContent;
+  try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = 'Select and copy it by hand'; }
+  setTimeout(() => { b.textContent = was; }, 1800);
+}
+function made() {
+  const f = $('#maker'), site = ui.data.sites.find(s => s.id === f.site.value), url = tag(site, f.path.value, WHERE[f.where.value], f.campaign.value);
+  $('#made').textContent = url; return url;
+}
+function links() {
+  const f = $('#maker'), sites = ui.data.sites;
+  if (!f.site.options.length) {
+    f.site.innerHTML = sites.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join(''); f.where.innerHTML = WHERE.map((w, i) => `<option value="${i}">${w[0]}</option>`).join('');
+    const paths = () => { const s = sites.find(s => s.id === f.site.value); $('#paths').innerHTML = (s.mix?.page ?? []).filter(p => !/[?(]/.test(p.name)).map(p => `<option value="${esc(p.name)}">`).join(''); };
+    f.addEventListener('input', e => { if (e.target === f.site) { f.path.value = '/'; paths(); } made(); });
+    f.addEventListener('submit', e => { e.preventDefault(); copy(made(), f.querySelector('.solid')); }); paths();
+  }
+  $('#ready').innerHTML = sites.map(s => `<h3 class="key" style="--c:${s.color}">${esc(s.name)}</h3><ul>${[1, 4].map(i => `<li><span>${WHERE[i][0]}</span><button data-copy="${esc(tag(s, '/', WHERE[i], ''))}">Copy link</button></li>`).join('')}</ul>`).join('');
+  made(); worked();
+}
+function worked() {
+  const rows = ui.data.sites.flatMap(s => s.tagged.map(t => { const [from, name] = t.name.split('|'); return { ...t, s, from: source(from), name }; }));
+  $('#worked').innerHTML = rows.length ? grid('tagged', `Results, last ${ui.days} days`, rows, [['Used in', r => r.from, r => `<td>${esc(r.from)}</td>`], ['Name', r => r.name, r => `<td class="l">${esc(r.name)}</td>`, 'l'], ['Real visits', r => r.real, r => `<td class="b">${num(r.real)}</td>`], ['All visits', r => r.all, r => `<td>${num(r.all)}</td>`], ['Share real', r => r.real / r.all, r => `<td>${share(r.real, r.all)}</td>`], ['Site', r => r.s.name, r => `<td><span class="key" style="--c:${r.s.color}">${esc(r.s.name)}</span></td>`]], { c: 2, up: false })
+    : `<section class="grid tagged"><h2>Results, last ${ui.days} days</h2><p>No visits from tagged links yet. Once someone clicks one, it appears here the next day.</p></section>`;
 }
 
 // The Data tab: every number behind the overview, for all sites or one.
@@ -228,9 +262,9 @@ function skipLinks() {
 }
 function draw() {
   press(); if (!ui.data) return;
-  const t = totals(), data = page() === 'data';
-  $('#body').hidden = $('#lead').hidden = data; $('#data').hidden = !data; document.body.classList.toggle('dense', data);
-  lead(t); if (data) return dense();
+  const t = totals(), at = page();
+  $('#body').hidden = $('#lead').hidden = at !== 'overview'; $('#data').hidden = at !== 'data'; $('#links').hidden = at !== 'links'; document.body.classList.toggle('dense', at === 'data');
+  lead(t); if (at === 'data') return dense(); if (at === 'links') return links();
   alerts(); kpis(t); chart(t); pair(t); notes(t); table(t); detail(); messages(); skipLinks();
 }
 async function load() {
@@ -249,7 +283,8 @@ async function load() {
 document.addEventListener('click', e => {
   const b = e.target.closest('button,[data-id]'); if (!b) return;
   if ('only' in b.dataset) { ui.only = b.dataset.only; return dense(); }
-  if (b.dataset.sort) { const [k, c] = b.dataset.sort.split(':'), now = ui.sort[k]; ui.sort[k] = { c: +c, up: now?.c === +c ? !now.up : +c === 0 }; return dense(b.dataset.sort); }
+  if (b.dataset.sort) { const [k, c] = b.dataset.sort.split(':'), now = ui.sort[k]; ui.sort[k] = { c: +c, up: now?.c === +c ? !now.up : +c === 0 }; return page() === 'links' ? worked() : dense(b.dataset.sort); }
+  if (b.dataset.copy) return copy(b.dataset.copy, b);
   if (b.dataset.days) { ui.days = +b.dataset.days; store.set('days', ui.days); press(); load(); }
   else if (b.dataset.view) { ui.view = b.dataset.view; store.set('view', ui.view); press(); chart(totals()); }
   else { const id = b.closest('[data-id]')?.dataset.id; if (id) { ui.site = id; store.set('site', id); table(totals()); detail(); } }

@@ -9,7 +9,7 @@ export type Ranked = { name: string; value: number }[];
 export type Split = { name: string; all: number; real: number }[];
 export type Mix = Record<'source' | 'page' | 'city' | 'device', Split>;
 // hours: real visits by weekday and hour, Sunday 00:00 first, 168 numbers.
-export type Snapshot = { current: Totals; previous: Totals; sources: Ranked; pages: Ranked; mix?: Mix; hours?: number[] };
+export type Snapshot = { current: Totals; previous: Totals; sources: Ranked; pages: Ranked; mix?: Mix; hours?: number[]; links?: Split };
 export type Day = Totals & { date: string };
 export type Pull = { timeZone: string; days: Day[]; events: { date: string; name: string; count: number }[]; snapshots: Record<number, Snapshot> };
 
@@ -87,6 +87,8 @@ export async function pullGa4(token: string, property: string, backfillDays: num
   const by = (metric: string, real: boolean, ...dimensions: string[]) => ({ dateRanges: periods, dimensions: dimensions.map(name => ({ name })), metrics: [{ name: metric }], ...(real ? { dimensionFilter: REAL } : {}), orderBys: [{ metric: { metricName: metric }, desc: true }], limit: '2000' });
   const DIMS = { source: 'sessionSourceMedium', page: 'pagePath', city: 'city', device: 'deviceCategory' };
 
+  const TAGGED = ['sessionSourceMedium', 'sessionCampaignName'];
+
   const [a, b, c, d] = await Promise.all([
     run([
       { dateRanges: recent, dimensions: [{ name: 'date' }], metrics: METRICS, limit: '1000' },
@@ -94,15 +96,20 @@ export async function pullGa4(token: string, property: string, backfillDays: num
         dimensionFilter: { filter: { fieldName: 'eventName', inListFilter: { values: Object.keys(EVENTS) } } } },
       ...PERIODS.map(n => ({ dateRanges: both(n), metrics: METRICS })),
     ]),
-    run(Object.values(DIMS).map(d => by('sessions', false, d))),
+    run([...Object.values(DIMS).map(d => by('sessions', false, d)), by('sessions', false, ...TAGGED)]),
     run([...Object.values(DIMS).map(d => by('engagedSessions', true, d)), by('engagedSessions', true, 'dayOfWeek', 'hour')]),
-    run([{ dateRanges: recent, dimensions: [{ name: 'date' }], metrics: STAYED, dimensionFilter: REAL, limit: '1000' }, ...PERIODS.map(n => ({ dateRanges: both(n), metrics: STAYED, dimensionFilter: REAL }))]),
+    run([{ dateRanges: recent, dimensions: [{ name: 'date' }], metrics: STAYED, dimensionFilter: REAL, limit: '1000' }, ...PERIODS.map(n => ({ dateRanges: both(n), metrics: STAYED, dimensionFilter: REAL })), by('engagedSessions', true, ...TAGGED)]),
   ]);
   const rowsIn = (r: Report, n: number) => (r.rows ?? []).filter(x => x.dimensionValues!.at(-1)!.value === `p${n}`);
   const split = (i: number, n: number): Split => {
     const out = new Map(rowsIn(b[i], n).map(x => [x.dimensionValues![0].value, { name: x.dimensionValues![0].value, all: Number(x.metricValues[0].value), real: 0 }]));
     for (const x of rowsIn(c[i], n)) { const name = x.dimensionValues![0].value, o = out.get(name) ?? { name, all: 0, real: 0 }; o.real = Number(x.metricValues[0].value); o.all = Math.max(o.all, o.real); out.set(name, o); }
     return [...out.values()].filter(x => x.all).sort((x, y) => y.real - x.real || y.all - x.all).slice(0, 40);
+  };
+  // Visits that arrived through a tagged link, as "source / medium|campaign". Google's own labels sit in brackets.
+  const tagged = (n: number): Split => {
+    const key = (x: Row) => `${x.dimensionValues![0].value}|${x.dimensionValues![1].value}`, real = new Map(rowsIn(d[4], n).map(x => [key(x), Number(x.metricValues[0].value)]));
+    return rowsIn(b[4], n).filter(x => !x.dimensionValues![1].value.startsWith('(')).map(x => ({ name: key(x), all: Number(x.metricValues[0].value), real: real.get(key(x)) ?? 0 })).filter(x => x.all).sort((x, y) => y.real - x.real || y.all - x.all).slice(0, 60);
   };
   const top = (s: Split): Ranked => s.filter(x => x.real).slice(0, 8).map(x => ({ name: x.name, value: x.real }));
   const real = new Map((d[0].rows ?? []).map(r => [r.dimensionValues![0].value, Number(r.metricValues[0].value)]));
@@ -113,7 +120,7 @@ export async function pullGa4(token: string, property: string, backfillDays: num
     snapshots[n] = { current: pick('current'), previous: pick('previous'), sources: [], pages: [] };
     const mix = Object.fromEntries(Object.keys(DIMS).map((k, j) => [k, split(j, n)])) as Mix, hours = Array<number>(168).fill(0);
     for (const x of rowsIn(c[4], n)) hours[Number(x.dimensionValues![0].value) * 24 + Number(x.dimensionValues![1].value)] = Number(x.metricValues[0].value);
-    Object.assign(snapshots[n], { sources: top(mix.source), pages: top(mix.page), mix, hours });
+    Object.assign(snapshots[n], { sources: top(mix.source), pages: top(mix.page), mix, hours, links: tagged(n) });
   });
   return {
     timeZone: a[0].metadata?.timeZone ?? 'America/Denver',

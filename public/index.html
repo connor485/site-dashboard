@@ -12,7 +12,7 @@
 <header class="top">
   <div class="wrap">
     <span class="name">Web performance</span>
-    <nav class="seg" aria-label="Pages"><a href="#overview">Overview</a><a href="#data">Data</a></nav>
+    <nav class="seg" aria-label="Pages"><a href="#overview">Overview</a><a href="#data">Data</a><a href="#links">Links</a></nav>
     <div class="seg period" role="group" aria-label="Time period">
       <button data-days="7">7 days</button><button data-days="30">30 days</button><button data-days="90">90 days</button>
     </div>
@@ -47,6 +47,23 @@
     <p id="skip"></p>
   </div>
   <div id="data" hidden></div>
+  <div id="links" hidden>
+    <h1>Links that show what works</h1>
+    <p class="intro">Use these instead of a plain address in posts and emails. Google then knows where each visitor came from, and the results show up below.</p>
+    <div class="split">
+      <form id="maker" autocomplete="off">
+        <h2>Make a link</h2>
+        <label>Site<select name="site"></select></label>
+        <label>Page<input name="path" list="paths" value="/"><datalist id="paths"></datalist></label>
+        <label>Where you will use it<select name="where"></select></label>
+        <label>Name <span>So you can tell this one apart, such as "battery post" or "EPC list January"</span><input name="campaign" maxlength="60"></label>
+        <output id="made"></output>
+        <button class="solid" type="submit">Copy link</button>
+      </form>
+      <section><h2>Ready to use</h2><p class="soft">Set these once and leave them.</p><div id="ready"></div></section>
+    </div>
+    <div id="worked"></div>
+  </div>
 </main>
 <div id="tip" class="tip" role="status" hidden></div>
 <script type="module" src="/app.js"></script>
