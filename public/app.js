@@ -158,9 +158,9 @@ function dense(focus) {
   const ledger = grid('ledger', 'Day by day', days, [
     ['Date', d => d.date, d => td(day(d.date, { weekday: 'short', month: 'short', day: 'numeric' }))],
     ...(sites.length > 1 ? sites.map((s, k) => [dot(s), d => d.by[k].real, d => td(num(d.by[k].real), '', heat(d.by[k].real, top(d => Math.max(...d.by.map(x => x.real)))))]) : []),
-    ['Real visits', d => d.real, d => td(num(d.real), 'b', sites.length > 1 ? '' : heat(d.real, top(d => d.real)))], [`${n} days before`, d => d.was, d => td(num(d.was), 'soft')],
+    ['Real visits', d => d.real, d => td(num(d.real), 'b', sites.length > 1 ? '' : heat(d.real, top(d => d.real)))], ['Before', d => d.was, d => td(num(d.was), 'soft')],
     ['All visits', d => d.sessions, d => td(num(d.sessions))], ['Share real', d => d.sessions ? d.real / d.sessions : -1, d => td(share(d.real, d.sessions))],
-    ['Visitors', d => d.users, d => td(num(d.users))], ['Page views', d => d.views, d => td(num(d.views))], ['Started contact', d => d.intent, d => td(num(d.intent))], ['Leads', d => d.leads, d => td(num(d.leads), d.leads ? 'b' : '')],
+    ['Visitors', d => d.users, d => td(num(d.users))], ['Page views', d => d.views, d => td(num(d.views))], ['Contact', d => d.intent, d => td(num(d.intent))], ['Leads', d => d.leads, d => td(num(d.leads), d.leads ? 'b' : '')],
   ], { c: 0, up: false });
 
   const merge = k => { const m = new Map(); for (const s of sites) for (const r of s.mix?.[k] ?? []) { const o = m.get(r.name) ?? { name: r.name, all: 0, real: 0, by: {} }; o.all += r.all; o.real += r.real; o.by[s.id] = r.real; m.set(r.name, o); } return [...m.values()]; };

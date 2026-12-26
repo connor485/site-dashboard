@@ -105,6 +105,8 @@ main{padding-bottom:88px}
 .matrix td:first-child,.matrix thead tr:first-child th:first-child{position:sticky;left:0;background:#fff;z-index:2}
 .grid tbody tr:hover td:not([style]){background:var(--tint)}
 .when table{table-layout:fixed;min-width:900px}.when th:first-child{width:104px}.when th:last-child{width:64px}
+.when thead th{background:none;overflow:visible}
+@media (max-width:1240px){.ledger th,.ledger td{padding-inline:7px}.ledger .key::before{margin-right:6px}}
 .when td.h{text-align:center;padding:6px 0;border-right:1px solid #fff}.when th{padding-inline:0;text-align:left;font-weight:500}.when th:last-child{text-align:right;padding-right:12px}.when td:first-child{padding-right:18px}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 48px;align-items:start}.two>div{display:grid;grid-template-columns:minmax(0,1fr);gap:36px;min-width:0}
 .two table{table-layout:auto}.two td:first-child{max-width:0;width:99%}.two td:first-child span{display:block;overflow:hidden;text-overflow:ellipsis}.contact td:first-child{max-width:none!important}
