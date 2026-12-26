@@ -89,3 +89,10 @@ test('all sites update side by side', async () => {
   world(); const env = environment(); await syncAll(env);
   assert.deepEqual((await report(env, 30)).sites.map(s => s.state), ['ok', 'ok', 'ok']);
 });
+test('the breakdowns keep bots apart and follow the chosen period', async () => {
+  world({ visits: () => 100 }); const env = environment(); await syncAll(env);
+  const [a, b] = [(await report(env, 7)).sites[0], (await report(env, 30)).sites[0]];
+  assert.deepEqual(b.mix!.city.find(c => c.name === 'Boardman'), { name: 'Boardman', all: 720, real: 0 });
+  assert.equal(b.mix!.source[0].real, b.sources[0].value); assert.ok(a.mix!.source[0].all < b.mix!.source[0].all);
+  assert.equal(b.hours!.length, 168);
+});

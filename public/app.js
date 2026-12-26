@@ -5,7 +5,8 @@ const day = (d, o = { month: 'short', day: 'numeric' }) => new Date(d + 'T12:00:
 const plural = (n, one, many = one + 's') => `${fmt(n)}\u00a0${n === 1 ? one : many}`;
 const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
-const ui = { days: +store.get('days', 30), view: store.get('view', 'total'), site: store.get('site', ''), data: null };
+const ui = { days: +store.get('days', 30), view: store.get('view', 'total'), site: store.get('site', ''), data: null, only: '', sort: {} };
+const page = () => location.hash === '#data' ? 'data' : 'overview';
 if (![7, 30, 90].includes(ui.days)) ui.days = 30;
 
 // Everything on the page reads from this: one line of totals, and each site's days.
@@ -128,6 +129,62 @@ function detail() {
     <div class="cols">${bars('From visit to lead', funnel, '')}${bars('Where real visits came from', s.sources.map(x => ({ ...x, name: source(x.name) })), none)}${bars('Pages real visitors saw', s.pages.map(x => ({ ...x, name: path(x.name) })), none)}</div>`;
 }
 
+// The Data tab: every number behind the overview, for all sites or one.
+const share = (a, b) => b ? `${pct(a, b)}%` : '\u2013', num = n => n ? fmt(n) : '<span class="z">0</span>';
+const heat = (v, max) => v ? `style="background:rgba(31,95,174,${(.06 + .36 * v / max).toFixed(2)})"` : '';
+// A count under 10 to start with shows the plain difference, because its percentage would mislead.
+function delta(now, was, kind) {
+  if (kind && !was) return '<span class="z">\u2013</span>';
+  const plain = kind === 'points' || !kind && was < 10, d = +(plain ? now - was : (now - was) / was * 100).toFixed(kind === 'points' ? 1 : 0);
+  return d ? `<span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : '\u2212'}${fmt(Math.abs(d))}${kind === 'points' ? ' pts' : plain ? '' : '%'}</span>` : '<span class="z">0</span>';
+}
+// cols: [heading, value for sorting, cell html, class]. Click a heading to sort.
+function grid(key, title, rows, cols, start, note = '') {
+  const s = ui.sort[key] ?? start, val = cols[s.c][1], sorted = [...rows].sort((a, b) => { const x = val(a), y = val(b); return (x > y ? 1 : x < y ? -1 : 0) * (s.up ? 1 : -1); });
+  return `<section class="grid ${key}"><h2>${title}</h2>${note ? `<p>${note}</p>` : ''}<div class="scroll" tabindex="0" role="region" aria-label="${title}"><table><thead><tr>${cols.map((c, i) => `<th class="${c[3] ?? ''}" ${s.c === i ? `aria-sort="${s.up ? 'ascending' : 'descending'}"` : ''}><button data-sort="${key}:${i}">${c[0]}</button></th>`).join('')}</tr></thead><tbody>${sorted.length ? sorted.map(r => `<tr>${cols.map(c => c[2](r)).join('')}</tr>`).join('') : `<tr><td colspan="${cols.length}" class="none">Nothing recorded in this period</td></tr>`}</tbody></table></div></section>`;
+}
+function dense(focus) {
+  const all = ui.data.sites, sites = all.filter(s => !ui.only || s.id === ui.only), n = ui.days, td = (v, c = '', x = '') => `<td class="${c}" ${x}>${v}</td>`;
+  const dot = s => `<span class="key" style="--c:${s.color}">${esc(s.name)}</span>`;
+
+  const add = k => all.reduce((o, s) => { for (const f in s[k]) o[f] = (o[f] ?? 0) + s[k][f]; return o; }, {});
+  const sets = [{ name: 'All sites', current: add('current'), previous: add('previous') }, ...all], ratio = (a, b, m = 100) => x => x[b] ? (x[a] ?? 0) / x[b] * m : 0;
+  const one = v => v ? v.toFixed(1) : '0', rows = [['Real visits', x => x.real, fmt], ['All visits', x => x.sessions, fmt], ['Share real', ratio('real', 'sessions'), v => one(v) + '%', 'points'], ['Visitors', x => x.users, fmt], ['Page views', x => x.views, fmt], ['Pages per visit', ratio('views', 'sessions', 1), v => v.toFixed(2), 'ratio'],
+    ['Engaged visits', x => x.engaged, fmt], ['Started contact', x => x.intent ?? 0, fmt], ['Leads', x => x.leads, fmt], ['Leads per real visit', ratio('leads', 'real'), v => one(v) + '%', 'points']];
+  const matrix = `<section class="grid matrix"><h2>Every metric, this period and the ${n} days before</h2><div class="scroll" tabindex="0" role="region" aria-label="Every metric"><table><thead><tr><th rowspan="2">Metric</th>${sets.map((s, i) => `<th colspan="3" class="g">${i ? dot(s) : 'All sites'}</th>`).join('')}</tr><tr>${sets.map(() => '<th class="g">Now</th><th>Before</th><th>Change</th>').join('')}</tr></thead><tbody>${rows.map(([name, f, show, kind]) => `<tr><td>${name}</td>${sets.map(s => { const a = f(s.current), b = f(s.previous); return td(show(a), 'g b') + td(show(b), 'soft') + td(delta(a, b, kind)); }).join('')}</tr>`).join('')}</tbody></table></div></section>`;
+
+  const days = sites[0].series.map((d, i) => ({ date: d.date, by: sites.map(s => s.series[i]), was: sites.reduce((t, s) => t + s.before[i].real, 0), ...Object.fromEntries(['real', 'sessions', 'users', 'views', 'intent', 'leads'].map(f => [f, sites.reduce((t, s) => t + s.series[i][f], 0)])) }));
+  const top = f => Math.max(1, ...days.map(f));
+  const ledger = grid('ledger', 'Day by day', days, [
+    ['Date', d => d.date, d => td(day(d.date, { weekday: 'short', month: 'short', day: 'numeric' }))],
+    ...(sites.length > 1 ? sites.map((s, k) => [dot(s), d => d.by[k].real, d => td(num(d.by[k].real), '', heat(d.by[k].real, top(d => Math.max(...d.by.map(x => x.real)))))]) : []),
+    ['Real visits', d => d.real, d => td(num(d.real), 'b', sites.length > 1 ? '' : heat(d.real, top(d => d.real)))], [`${n} days before`, d => d.was, d => td(num(d.was), 'soft')],
+    ['All visits', d => d.sessions, d => td(num(d.sessions))], ['Share real', d => d.sessions ? d.real / d.sessions : -1, d => td(share(d.real, d.sessions))],
+    ['Visitors', d => d.users, d => td(num(d.users))], ['Page views', d => d.views, d => td(num(d.views))], ['Started contact', d => d.intent, d => td(num(d.intent))], ['Leads', d => d.leads, d => td(num(d.leads), d.leads ? 'b' : '')],
+  ], { c: 0, up: false });
+
+  const merge = k => { const m = new Map(); for (const s of sites) for (const r of s.mix?.[k] ?? []) { const o = m.get(r.name) ?? { name: r.name, all: 0, real: 0, by: {} }; o.all += r.all; o.real += r.real; o.by[s.id] = r.real; m.set(r.name, o); } return [...m.values()]; };
+  const tail = [['Real', r => r.real, r => td(num(r.real), 'b')], ['All', r => r.all, r => td(num(r.all))], ['Share real', r => r.all ? r.real / r.all : 0, r => td(share(r.real, r.all))]], first = { c: 1, up: false };
+  const label = (h, f) => [h, r => f(r.name).toLowerCase(), r => `<td title="${esc(f(r.name))}"><span>${esc(f(r.name))}</span></td>`];
+  const known = s => /^\(not set\)$|^$/.test(s) ? 'Unknown' : s;
+  const pages = sites.flatMap(s => (s.mix?.page ?? []).map(r => ({ ...r, s })));
+  const contact = sites.flatMap(s => s.events.map(e => ({ ...e, s })));
+
+  const hours = Array.from({ length: 168 }, (_, i) => sites.reduce((t, s) => t + (s.hours?.[i] ?? 0), 0)), hot = Math.max(1, ...hours), names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const clock = h => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
+  const when = `<section class="grid when"><h2>When real visits happen</h2><div class="scroll" tabindex="0" role="region" aria-label="Real visits by weekday and hour"><table><thead><tr><th>Day</th>${Array.from({ length: 24 }, (_, h) => `<th>${h % 3 ? '' : clock(h)}</th>`).join('')}<th>Total</th></tr></thead><tbody>${[1, 2, 3, 4, 5, 6, 0].map(d => { const r = hours.slice(d * 24, d * 24 + 24); return `<tr><td>${names[d]}</td>${r.map((v, h) => `<td class="h" title="${names[d]} ${clock(h)}: ${plural(v, 'real visit')}" ${heat(v, hot)}>${v || ''}</td>`).join('')}<td class="b">${num(r.reduce((a, b) => a + b, 0))}</td></tr>`; }).join('')}</tbody></table></div></section>`;
+
+  const keep = document.querySelector('.ledger .scroll')?.scrollTop ?? 0;
+  $('#data').innerHTML = `${matrix}
+    <div class="filter" role="group" aria-label="Show data for"><span>Below, show</span><button data-only="" aria-pressed="${!ui.only}">All sites</button>${all.map(s => `<button data-only="${s.id}" aria-pressed="${ui.only === s.id}">${esc(s.name)}</button>`).join('')}</div>
+    ${ledger}${when}
+    <div class="two">${grid('source', 'Traffic sources', merge('source'), [label('Source', source), ...tail], first)}${grid('city', 'Cities', merge('city'), [label('City', known), ...tail], first, 'Boardman, The Dalles, Council Bluffs and Ashburn are data centers, so they count as bots.')}</div>
+    <div class="two">${grid('page', 'Pages', pages, [label('Page', path), ...tail, ...(sites.length > 1 ? [['Site', r => r.s.name, r => td(dot(r.s))]] : [])], first)}
+    <div>${grid('device', 'Devices', merge('device'), [label('Device', s => s ? s[0].toUpperCase() + s.slice(1) : 'Unknown'), ...tail], first)}${grid('contact', 'Contact and leads', contact, [['Action', r => r.label, r => td(esc(r.label))], ['Count', r => r.value, r => td(fmt(r.value), 'b')], ['Site', r => r.s.name, r => td(dot(r.s))]], first)}</div></div>`;
+  document.querySelector('.ledger .scroll').scrollTop = keep;
+  if (focus) document.querySelector(`[data-sort="${focus}"]`)?.focus({ preventScroll: true });
+}
+
 function alerts() {
   $('#alerts').innerHTML = ui.data.sites.filter(s => s.state !== 'ok').map(s => `<div class="alert ${s.state === 'setup' ? '' : 'broken'}"><b>${esc(s.name)}:</b> ${esc(s.message)}</div>`).join('');
 }
@@ -136,11 +193,13 @@ function messages() {
   $('#messages').innerHTML = all.length ? `<h2>Latest messages</h2>${all.map(m => `<details style="--c:${m.color ?? 'var(--soft)'}"><summary><span class="key"><b>${esc(m.name)}</b>${m.company ? `, ${esc(m.company)}` : ''}</span><span>${esc(m.site)}, ${new Date(m.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span></summary><p>${esc(m.body)}</p><a href="mailto:${encodeURIComponent(m.email)}">Email ${esc(m.email)}</a>${m.emailed ? '' : '<p class="warn">The email alert for this one did not send.</p>'}</details>`).join('')}` : '';
 }
 
-const press = () => { for (const k of ['days', 'view']) document.querySelectorAll(`[data-${k}]`).forEach(b => b.setAttribute('aria-pressed', b.dataset[k] === String(ui[k]))); };
+const press = () => { document.querySelectorAll('nav a').forEach(a => a.hash === '#' + page() ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')); for (const k of ['days', 'view']) document.querySelectorAll(`[data-${k}]`).forEach(b => b.setAttribute('aria-pressed', b.dataset[k] === String(ui[k]))); };
 function draw() {
   press(); if (!ui.data) return;
-  $('#body').hidden = false; const t = totals();
-  lead(t); alerts(); kpis(t); chart(t); notes(t); table(t); detail(); messages();
+  const t = totals(), data = page() === 'data';
+  $('#body').hidden = $('#lead').hidden = data; $('#data').hidden = !data; document.body.classList.toggle('dense', data);
+  lead(t); if (data) return dense();
+  alerts(); kpis(t); chart(t); notes(t); table(t); detail(); messages();
 }
 async function load() {
   try {
@@ -157,6 +216,8 @@ async function load() {
 
 document.addEventListener('click', e => {
   const b = e.target.closest('button,[data-id]'); if (!b) return;
+  if ('only' in b.dataset) { ui.only = b.dataset.only; return dense(); }
+  if (b.dataset.sort) { const [k, c] = b.dataset.sort.split(':'), now = ui.sort[k]; ui.sort[k] = { c: +c, up: now?.c === +c ? !now.up : +c === 0 }; return dense(b.dataset.sort); }
   if (b.dataset.days) { ui.days = +b.dataset.days; store.set('days', ui.days); press(); load(); }
   else if (b.dataset.view) { ui.view = b.dataset.view; store.set('view', ui.view); press(); chart(totals()); }
   else { const id = b.closest('[data-id]')?.dataset.id; if (id) { ui.site = id; store.set('site', id); table(totals()); detail(); } }
@@ -170,6 +231,7 @@ $('#refresh').addEventListener('click', async e => {
   b.disabled = false; b.textContent = 'Update now';
 });
 let w = innerWidth;
-addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; if (ui.data) chart(totals()); } });
+addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; if (ui.data && page() === 'overview') chart(totals()); } });
+addEventListener('hashchange', () => { scrollTo(0, 0); draw(); });
 setInterval(() => { if (!document.hidden) load(); }, 15 * 60_000);
 press(); load();

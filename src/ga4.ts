@@ -6,7 +6,10 @@ export class SyncError extends Error {
 }
 export type Totals = { users: number; sessions: number; views: number; engaged: number; real: number };
 export type Ranked = { name: string; value: number }[];
-export type Snapshot = { current: Totals; previous: Totals; sources: Ranked; pages: Ranked };
+export type Split = { name: string; all: number; real: number }[];
+export type Mix = Record<'source' | 'page' | 'city' | 'device', Split>;
+// hours: real visits by weekday and hour, Sunday 00:00 first, 168 numbers.
+export type Snapshot = { current: Totals; previous: Totals; sources: Ranked; pages: Ranked; mix?: Mix; hours?: number[] };
 export type Day = Totals & { date: string };
 export type Pull = { timeZone: string; days: Day[]; events: { date: string; name: string; count: number }[]; snapshots: Record<number, Snapshot> };
 
@@ -75,7 +78,10 @@ export async function pullGa4(token: string, property: string, backfillDays: num
   // Compared periods are full days, ending yesterday, so a half-finished today never looks like a drop.
   const span = (n: number) => [{ startDate: `${n}daysAgo`, endDate: 'yesterday', name: 'current' }];
   const both = (n: number) => [...span(n), { startDate: `${n * 2}daysAgo`, endDate: `${n + 1}daysAgo`, name: 'previous' }];
-  const top = (dimension: string, n: number) => ({ dateRanges: span(n), dimensions: [{ name: dimension }], metrics: STAYED, dimensionFilter: REAL, orderBys: [{ metric: { metricName: 'engagedSessions' }, desc: true }], limit: '8' });
+  // One report covers all three periods; Google adds the period's name as the last dimension.
+  const periods = PERIODS.map(n => ({ startDate: `${n}daysAgo`, endDate: 'yesterday', name: `p${n}` }));
+  const by = (metric: string, real: boolean, ...dimensions: string[]) => ({ dateRanges: periods, dimensions: dimensions.map(name => ({ name })), metrics: [{ name: metric }], ...(real ? { dimensionFilter: REAL } : {}), orderBys: [{ metric: { metricName: metric }, desc: true }], limit: '2000' });
+  const DIMS = { source: 'sessionSourceMedium', page: 'pagePath', city: 'city', device: 'deviceCategory' };
 
   const [a, b, c, d] = await Promise.all([
     run([
@@ -84,17 +90,26 @@ export async function pullGa4(token: string, property: string, backfillDays: num
         dimensionFilter: { filter: { fieldName: 'eventName', inListFilter: { values: Object.keys(EVENTS) } } } },
       ...PERIODS.map(n => ({ dateRanges: both(n), metrics: METRICS })),
     ]),
-    run(PERIODS.map(n => top('sessionSourceMedium', n))),
-    run(PERIODS.map(n => top('pagePath', n))),
+    run(Object.values(DIMS).map(d => by('sessions', false, d))),
+    run([...Object.values(DIMS).map(d => by('engagedSessions', true, d)), by('engagedSessions', true, 'dayOfWeek', 'hour')]),
     run([{ dateRanges: recent, dimensions: [{ name: 'date' }], metrics: STAYED, dimensionFilter: REAL, limit: '1000' }, ...PERIODS.map(n => ({ dateRanges: both(n), metrics: STAYED, dimensionFilter: REAL }))]),
   ]);
-  const ranked = (r: Report): Ranked => (r.rows ?? []).map(x => ({ name: x.dimensionValues![0].value, value: Number(x.metricValues[0].value) })).filter(x => x.value > 0);
+  const rowsIn = (r: Report, n: number) => (r.rows ?? []).filter(x => x.dimensionValues!.at(-1)!.value === `p${n}`);
+  const split = (i: number, n: number): Split => {
+    const out = new Map(rowsIn(b[i], n).map(x => [x.dimensionValues![0].value, { name: x.dimensionValues![0].value, all: Number(x.metricValues[0].value), real: 0 }]));
+    for (const x of rowsIn(c[i], n)) { const name = x.dimensionValues![0].value, o = out.get(name) ?? { name, all: 0, real: 0 }; o.real = Number(x.metricValues[0].value); o.all = Math.max(o.all, o.real); out.set(name, o); }
+    return [...out.values()].sort((x, y) => y.real - x.real || y.all - x.all).slice(0, 40);
+  };
+  const top = (s: Split): Ranked => s.filter(x => x.real).slice(0, 8).map(x => ({ name: x.name, value: x.real }));
   const real = new Map((d[0].rows ?? []).map(r => [r.dimensionValues![0].value, Number(r.metricValues[0].value)]));
   const snapshots: Record<number, Snapshot> = {};
   PERIODS.forEach((n, i) => {
     const row = (r: Report, name: string) => r.rows?.find(x => x.dimensionValues?.at(-1)?.value === name);
     const pick = (name: string) => ({ ...totals(row(a[2 + i], name)), real: Number(row(d[1 + i], name)?.metricValues[0].value ?? 0) });
-    snapshots[n] = { current: pick('current'), previous: pick('previous'), sources: ranked(b[i]), pages: ranked(c[i]) };
+    snapshots[n] = { current: pick('current'), previous: pick('previous'), sources: [], pages: [] };
+    const mix = Object.fromEntries(Object.keys(DIMS).map((k, j) => [k, split(j, n)])) as Mix, hours = Array<number>(168).fill(0);
+    for (const x of rowsIn(c[4], n)) hours[Number(x.dimensionValues![0].value) * 24 + Number(x.dimensionValues![1].value)] = Number(x.metricValues[0].value);
+    Object.assign(snapshots[n], { sources: top(mix.source), pages: top(mix.page), mix, hours });
   });
   return {
     timeZone: a[0].metadata?.timeZone ?? 'America/Denver',

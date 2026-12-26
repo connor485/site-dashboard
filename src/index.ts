@@ -67,7 +67,7 @@ export async function report(env: E, days: number, now = Date.now()) {
     const rows = new Map(daily.results.filter(r => r.site === site.id).map(r => [r.date, r]));
     const ev = events.results.filter(r => r.site === site.id && EVENTS[r.name]);
     const count = (kind: string, from: string, to: string) => ev.filter(r => EVENTS[r.name].kind === kind && r.date >= from && r.date <= to).reduce((n, r) => n + r.count, 0);
-    const line = (from: string) => Array.from({ length: days }, (_, i) => { const date = addDays(from, i); return { date, real: rows.get(date)?.real ?? 0, sessions: rows.get(date)?.sessions ?? 0, leads: count('lead', date, date) }; });
+    const line = (from: string) => Array.from({ length: days }, (_, i) => { const date = addDays(from, i); const r = rows.get(date); return { date, real: r?.real ?? 0, sessions: r?.sessions ?? 0, users: r?.users ?? 0, views: r?.views ?? 0, leads: count('lead', date, date), intent: count('intent', date, date) }; });
     const snap = JSON.parse(snaps.results.find(r => r.site === site.id)?.json ?? 'null') as Snapshot | null;
     // Tracking has probably broken when a site that normally gets visits shows none for two full days.
     const before = Array.from({ length: 14 }, (_, i) => rows.get(addDays(today, -3 - i))?.sessions ?? 0).reduce((a, b) => a + b, 0) / 14;
@@ -82,9 +82,9 @@ export async function report(env: E, days: number, now = Date.now()) {
       links: { ga4: s?.property_id ? `https://analytics.google.com/analytics/web/#/p${s.property_id}/reports` : null, clarity: site.clarity ? `https://clarity.microsoft.com/projects/view/${site.clarity}/dashboard` : null },
       today: rows.get(today)?.real ?? 0,
       current: { ...(snap?.current ?? NONE), leads: count('lead', first, last), intent: count('intent', first, last), sales: count('sale', first, last) },
-      previous: { ...(snap?.previous ?? NONE), leads: count('lead', prevFirst, addDays(first, -1)) },
+      previous: { ...(snap?.previous ?? NONE), leads: count('lead', prevFirst, addDays(first, -1)), intent: count('intent', prevFirst, addDays(first, -1)) },
       series: line(first), before: line(prevFirst),
-      sources: snap?.sources ?? [], pages: snap?.pages ?? [],
+      sources: snap?.sources ?? [], pages: snap?.pages ?? [], mix: snap?.mix ?? null, hours: snap?.hours ?? null,
       events: names.map(label => { const m = ev.filter(r => EVENTS[r.name].label === label && r.date >= first && r.date <= last); return { label, kind: EVENTS[m[0].name].kind, value: m.reduce((n, r) => n + r.count, 0) }; }),
     };
   });
