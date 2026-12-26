@@ -98,7 +98,7 @@ export async function pullGa4(token: string, property: string, backfillDays: num
   const split = (i: number, n: number): Split => {
     const out = new Map(rowsIn(b[i], n).map(x => [x.dimensionValues![0].value, { name: x.dimensionValues![0].value, all: Number(x.metricValues[0].value), real: 0 }]));
     for (const x of rowsIn(c[i], n)) { const name = x.dimensionValues![0].value, o = out.get(name) ?? { name, all: 0, real: 0 }; o.real = Number(x.metricValues[0].value); o.all = Math.max(o.all, o.real); out.set(name, o); }
-    return [...out.values()].sort((x, y) => y.real - x.real || y.all - x.all).slice(0, 40);
+    return [...out.values()].filter(x => x.all).sort((x, y) => y.real - x.real || y.all - x.all).slice(0, 40);
   };
   const top = (s: Split): Ranked => s.filter(x => x.real).slice(0, 8).map(x => ({ name: x.name, value: x.real }));
   const real = new Map((d[0].rows ?? []).map(r => [r.dimensionValues![0].value, Number(r.metricValues[0].value)]));
