@@ -6,11 +6,14 @@
     "test": "node --test --no-warnings test/*.test.ts",
     "check": "wrangler types && tsc --noEmit",
     "preview": "node --no-warnings test/preview.ts",
-    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy"
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "build": "esbuild ui/scene.js --bundle --minify --format=esm --target=es2022 --legal-comments=eof --outfile=public/scene.js"
   },
   "devDependencies": {
-    "@fontsource-variable/national-park": "^6.0.0",
+    "@fontsource-variable/saira": "^6.0.0",
     "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "three": "^0.188.0",
     "typescript": "^7.1.2",
     "wrangler": "^4.177.0"
   }
