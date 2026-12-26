@@ -4,7 +4,7 @@ export class SyncError extends Error {
   state: 'setup' | 'error';
   constructor(state: 'setup' | 'error', message: string) { super(message); this.state = state; }
 }
-export type Totals = { users: number; sessions: number; views: number; engaged: number };
+export type Totals = { users: number; sessions: number; views: number; engaged: number; real: number };
 export type Ranked = { name: string; value: number }[];
 export type Snapshot = { current: Totals; previous: Totals; sources: Ranked; pages: Ranked };
 export type Day = Totals & { date: string };
@@ -57,7 +57,15 @@ export async function findProperty(token: string, measurementId: string): Promis
 type Row = { dimensionValues?: { value: string }[]; metricValues: { value: string }[] };
 type Report = { rows?: Row[]; metadata?: { timeZone?: string } };
 const METRICS = ['totalUsers', 'sessions', 'screenPageViews', 'engagedSessions'].map(name => ({ name }));
-const totals = (r?: Row): Totals => { const [users, sessions, views, engaged] = (r?.metricValues ?? []).map(m => Number(m.value) || 0); return { users: users ?? 0, sessions: sessions ?? 0, views: views ?? 0, engaged: engaged ?? 0 }; };
+const totals = (r?: Row): Totals => { const [users, sessions, views, engaged] = (r?.metricValues ?? []).map(m => Number(m.value) || 0); return { users: users ?? 0, sessions: sessions ?? 0, views: views ?? 0, engaged: engaged ?? 0, real: 0 }; };
+// A likely real visit stayed over 10 seconds, saw a second page or did something that counts (GA4 calls that engaged),
+// and did not come from a cloud data center or a screen size that only automated browsers use.
+// Set from the December 2026 traffic: 61 of 220 Solara Pro visits came from Boardman (Amazon), none engaged.
+const BOT_CITIES = ['Boardman', 'The Dalles', 'Council Bluffs', 'Ashburn'];
+const BOT_SCREENS = ['800x600', '1024x1024', '1280x1200', '1280x1280', '1600x1200'];
+const inList = (fieldName: string, values: string[]) => ({ filter: { fieldName, inListFilter: { values } } });
+const REAL = { notExpression: { orGroup: { expressions: [inList('city', BOT_CITIES), inList('screenResolution', BOT_SCREENS)] } } };
+const STAYED = [{ name: 'engagedSessions' }];
 const iso = (d: string) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
 
 export async function pullGa4(token: string, property: string, backfillDays: number): Promise<Pull> {
@@ -66,28 +74,31 @@ export async function pullGa4(token: string, property: string, backfillDays: num
   const recent = [{ startDate: `${backfillDays}daysAgo`, endDate: 'today' }];
   // Compared periods are full days, ending yesterday, so a half-finished today never looks like a drop.
   const span = (n: number) => [{ startDate: `${n}daysAgo`, endDate: 'yesterday', name: 'current' }];
-  const top = (dimension: string, n: number) => ({ dateRanges: span(n), dimensions: [{ name: dimension }], metrics: [{ name: 'sessions' }], orderBys: [{ metric: { metricName: 'sessions' }, desc: true }], limit: '8' });
-  const pages = (n: number) => ({ dateRanges: span(n), dimensions: [{ name: 'pagePath' }], metrics: [{ name: 'screenPageViews' }], orderBys: [{ metric: { metricName: 'screenPageViews' }, desc: true }], limit: '8' });
+  const both = (n: number) => [...span(n), { startDate: `${n * 2}daysAgo`, endDate: `${n + 1}daysAgo`, name: 'previous' }];
+  const top = (dimension: string, n: number) => ({ dateRanges: span(n), dimensions: [{ name: dimension }], metrics: STAYED, dimensionFilter: REAL, orderBys: [{ metric: { metricName: 'engagedSessions' }, desc: true }], limit: '8' });
 
-  const [a, b, c] = await Promise.all([
+  const [a, b, c, d] = await Promise.all([
     run([
       { dateRanges: recent, dimensions: [{ name: 'date' }], metrics: METRICS, limit: '1000' },
       { dateRanges: recent, dimensions: [{ name: 'date' }, { name: 'eventName' }], metrics: [{ name: 'eventCount' }], limit: '10000',
         dimensionFilter: { filter: { fieldName: 'eventName', inListFilter: { values: Object.keys(EVENTS) } } } },
-      ...PERIODS.map(n => ({ dateRanges: [...span(n), { startDate: `${n * 2}daysAgo`, endDate: `${n + 1}daysAgo`, name: 'previous' }], metrics: METRICS })),
+      ...PERIODS.map(n => ({ dateRanges: both(n), metrics: METRICS })),
     ]),
     run(PERIODS.map(n => top('sessionSourceMedium', n))),
-    run(PERIODS.map(n => pages(n))),
+    run(PERIODS.map(n => top('pagePath', n))),
+    run([{ dateRanges: recent, dimensions: [{ name: 'date' }], metrics: STAYED, dimensionFilter: REAL, limit: '1000' }, ...PERIODS.map(n => ({ dateRanges: both(n), metrics: STAYED, dimensionFilter: REAL }))]),
   ]);
-  const ranked = (r: Report): Ranked => (r.rows ?? []).map(x => ({ name: x.dimensionValues![0].value, value: Number(x.metricValues[0].value) }));
+  const ranked = (r: Report): Ranked => (r.rows ?? []).map(x => ({ name: x.dimensionValues![0].value, value: Number(x.metricValues[0].value) })).filter(x => x.value > 0);
+  const real = new Map((d[0].rows ?? []).map(r => [r.dimensionValues![0].value, Number(r.metricValues[0].value)]));
   const snapshots: Record<number, Snapshot> = {};
   PERIODS.forEach((n, i) => {
-    const pick = (name: string) => totals(a[2 + i].rows?.find(r => r.dimensionValues?.at(-1)?.value === name));
+    const row = (r: Report, name: string) => r.rows?.find(x => x.dimensionValues?.at(-1)?.value === name);
+    const pick = (name: string) => ({ ...totals(row(a[2 + i], name)), real: Number(row(d[1 + i], name)?.metricValues[0].value ?? 0) });
     snapshots[n] = { current: pick('current'), previous: pick('previous'), sources: ranked(b[i]), pages: ranked(c[i]) };
   });
   return {
     timeZone: a[0].metadata?.timeZone ?? 'America/Denver',
-    days: (a[0].rows ?? []).map(r => ({ date: iso(r.dimensionValues![0].value), ...totals(r) })),
+    days: (a[0].rows ?? []).map(r => ({ date: iso(r.dimensionValues![0].value), ...totals(r), real: real.get(r.dimensionValues![0].value) ?? 0 })),
     events: (a[1].rows ?? []).map(r => ({ date: iso(r.dimensionValues![0].value), name: r.dimensionValues![1].value, count: Number(r.metricValues[0].value) })),
     snapshots,
   };

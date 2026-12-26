@@ -27,7 +27,7 @@ test('totals equal the sum of the daily chart, and today is kept separate', asyn
     assert.equal(s.series.length, days); assert.equal(s.before.length, days);
     assert.equal(s.series.reduce((n, d) => n + d.sessions, 0), s.current.sessions, `${days} current`);
     assert.equal(s.before.reduce((n, d) => n + d.sessions, 0), s.previous.sessions, `${days} previous`);
-    assert.equal(s.today, 999);
+    assert.equal(s.today, 400);
   }
 });
 test('Pearl Street property is found from its measurement ID, then remembered', async () => {
@@ -78,4 +78,14 @@ test('update button needs the page header and cannot be hammered', async () => {
   const go = () => get(env, '/api/refresh', t, { method: 'POST', headers: { 'x-dashboard': '1' } });
   assert.equal((await go()).status, 200); assert.equal((await go()).status, 429);
   assert.equal((await get(env, '/api/data?days=31', t)).status, 400);
+});
+test('real visits come only from the bot-filtered figures, and add up', async () => {
+  world({ visits: (_p, a) => a <= 30 ? 10 : 5 }); const env = environment();
+  await syncAll(env); const s = (await report(env, 30)).sites[0];
+  assert.deepEqual([s.current.sessions, s.current.real, s.previous.real], [300, 120, 60]);
+  assert.equal(s.series.reduce((n, d) => n + d.real, 0), 120); assert.equal(s.today, 4);
+});
+test('all sites update side by side', async () => {
+  world(); const env = environment(); await syncAll(env);
+  assert.deepEqual((await report(env, 30)).sites.map(s => s.state), ['ok', 'ok', 'ok']);
 });

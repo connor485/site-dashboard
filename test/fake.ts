@@ -6,6 +6,8 @@ import { addDays, dayIn } from '../src/index.ts';
 export function fakeD1() {
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0002_real_visits.sql', import.meta.url), 'utf8'));
+  let queue: Promise<void> = Promise.resolve(); // D1 runs batches one after another
   const prepare = (sql: string) => {
     let args: any[] = [];
     const s: any = {
@@ -16,7 +18,7 @@ export function fakeD1() {
     };
     return s;
   };
-  return { prepare, batch: async (l: any[]) => { db.exec('BEGIN'); try { for (const s of l) await s.run(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } }, raw: db } as any;
+  return { prepare, batch: (l: any[]) => (queue = queue.catch(() => {}).then(async () => { db.exec('BEGIN'); try { for (const s of l) await s.run(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } })), raw: db } as any;
 }
 
 const rsa = { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' };
@@ -56,8 +58,9 @@ export function install(w: World) {
     if (status !== 200) return ok({ error: { status: 'X' } }, status);
     const { requests } = JSON.parse(init.body);
     if (requests.length > 5) return ok({ error: 'too many' }, 400); // Google's real limit
-    const four = (v: number) => [Math.round(v * .88), v, Math.round(v * 1.7), Math.round(v * .46)].map(value => ({ value: String(value) }));
+    const raw = (v: number) => [Math.round(v * .88), v, Math.round(v * 1.7), Math.round(v * .46)].map(value => ({ value: String(value) }));
     const reports = requests.map((r: any) => {
+      const filtered = !!r.dimensionFilter?.notExpression, four = (v: number) => filtered ? [{ value: String(Math.round(v * .4)) }] : raw(v);
       const dims = (r.dimensions ?? []).map((d: any) => d.name), rows: any[] = [];
       const span = (d: any) => { let n = 0; for (let i = ago(d.startDate); i >= ago(d.endDate); i--) n += w.visits(p, i); return n; };
       if (!dims.length) r.dateRanges.forEach((d: any) => { const v = span(d); if (v) rows.push({ dimensionValues: [{ value: d.name }], metricValues: four(v) }); });

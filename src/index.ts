@@ -23,8 +23,8 @@ async function syncSite(env: E, site: Site, token: string | null, tokenError: un
     await env.DB.batch([
       env.DB.prepare('DELETE FROM events WHERE site = ? AND date >= ?').bind(site.id, known?.ok_at ? since : '0'),
       // One statement per table, fed by JSON, so a full backfill stays inside D1's per-request limits.
-      env.DB.prepare(`INSERT OR REPLACE INTO daily (site, date, users, sessions, views, engaged)
-        SELECT ?1, value->>'date', value->>'users', value->>'sessions', value->>'views', value->>'engaged' FROM json_each(?2)`).bind(site.id, JSON.stringify(pull.days)),
+      env.DB.prepare(`INSERT OR REPLACE INTO daily (site, date, users, sessions, views, engaged, real)
+        SELECT ?1, value->>'date', value->>'users', value->>'sessions', value->>'views', value->>'engaged', value->>'real' FROM json_each(?2)`).bind(site.id, JSON.stringify(pull.days)),
       env.DB.prepare(`INSERT OR REPLACE INTO events (site, date, name, count)
         SELECT ?1, value->>'date', value->>'name', value->>'count' FROM json_each(?2)`).bind(site.id, JSON.stringify(pull.events)),
       ...PERIODS.map(n => env.DB.prepare('INSERT OR REPLACE INTO snapshot (site, days, json) VALUES (?, ?, ?)').bind(site.id, n, JSON.stringify(pull.snapshots[n]))),
@@ -49,7 +49,7 @@ export async function syncAll(env: E): Promise<void> {
   await Promise.all(SITES.map(s => syncSite(env, s, token, tokenError)));
 }
 
-const NONE: Totals = { users: 0, sessions: 0, views: 0, engaged: 0 };
+const NONE: Totals = { users: 0, sessions: 0, views: 0, engaged: 0, real: 0 };
 
 export async function report(env: E, days: number, now = Date.now()) {
   const [sync, snaps] = await Promise.all([
@@ -67,7 +67,7 @@ export async function report(env: E, days: number, now = Date.now()) {
     const rows = new Map(daily.results.filter(r => r.site === site.id).map(r => [r.date, r]));
     const ev = events.results.filter(r => r.site === site.id && EVENTS[r.name]);
     const count = (kind: string, from: string, to: string) => ev.filter(r => EVENTS[r.name].kind === kind && r.date >= from && r.date <= to).reduce((n, r) => n + r.count, 0);
-    const line = (from: string) => Array.from({ length: days }, (_, i) => { const date = addDays(from, i); return { date, sessions: rows.get(date)?.sessions ?? 0, leads: count('lead', date, date) }; });
+    const line = (from: string) => Array.from({ length: days }, (_, i) => { const date = addDays(from, i); return { date, real: rows.get(date)?.real ?? 0, sessions: rows.get(date)?.sessions ?? 0, leads: count('lead', date, date) }; });
     const snap = JSON.parse(snaps.results.find(r => r.site === site.id)?.json ?? 'null') as Snapshot | null;
     // Tracking has probably broken when a site that normally gets visits shows none for two full days.
     const before = Array.from({ length: 14 }, (_, i) => rows.get(addDays(today, -3 - i))?.sessions ?? 0).reduce((a, b) => a + b, 0) / 14;
@@ -80,7 +80,7 @@ export async function report(env: E, days: number, now = Date.now()) {
     return {
       id: site.id, name: site.name, url: site.url, color: site.color, state, message, updatedAt: s?.ok_at ?? null, hasData: !!snap,
       links: { ga4: s?.property_id ? `https://analytics.google.com/analytics/web/#/p${s.property_id}/reports` : null, clarity: site.clarity ? `https://clarity.microsoft.com/projects/view/${site.clarity}/dashboard` : null },
-      today: rows.get(today)?.sessions ?? 0,
+      today: rows.get(today)?.real ?? 0,
       current: { ...(snap?.current ?? NONE), leads: count('lead', first, last), intent: count('intent', first, last), sales: count('sale', first, last) },
       previous: { ...(snap?.previous ?? NONE), leads: count('lead', prevFirst, addDays(first, -1)) },
       series: line(first), before: line(prevFirst),
