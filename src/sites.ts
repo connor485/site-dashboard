@@ -15,6 +15,7 @@ export const SITES: Site[] = [
     ga4: { measurementId: 'G-67B9V6Z9G2' },
     color: { light: '#009c80', dark: '#00a98c' } },
   { id: 'connorhaney', name: 'connorhaney.com', url: 'https://connorhaney.com',
+    ga4: { measurementId: 'G-W10NHRFTLS', propertyId: '571638848' },
     color: { light: '#5a50d8', dark: '#8f86f2' } },
 ];
 
