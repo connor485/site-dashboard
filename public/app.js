@@ -97,9 +97,38 @@ function chart(t) {
   svg.onpointerleave = () => { cross.setAttribute('visibility', 'hidden'); $('#tip').hidden = true; };
 }
 
+// Stacked columns: bars = [{ label, title, above, parts: [[name, value, color]] }]
+function columns(box, bars, alt) {
+  const W = Math.max(280, box.clientWidth), H = 250, L = 36, T = 26, B = 30, slot = (W - L) / bars.length, w = Math.min(58, slot * .62);
+  const [step, max] = steps(Math.max(4, ...bars.map(b => b.parts.reduce((n, p) => n + p[1], 0))), 4), Y = v => T + (H - T - B) * (1 - v / max);
+  let g = ''; for (let v = 0; v <= max; v += step) g += `<path d="M${L},${Y(v)} H${W}" stroke="${v ? '#e4e9ef' : '#0c2340'}"/><text x="${L - 10}" y="${Y(v) + 5}" text-anchor="end">${fmt(v)}</text>`;
+  bars.forEach((b, i) => {
+    const x = L + slot * (i + .5); let at = 0;
+    for (const [, v, c] of b.parts) if (v) { g += `<rect x="${x - w / 2}" y="${Y(at + v)}" width="${w}" height="${Math.max(1, Y(at) - Y(at + v) - (at ? 2 : 0))}" fill="${c}"/>`; at += v; }
+    g += `<text class="end" x="${x}" y="${Y(at) - 8}" text-anchor="middle">${b.above}</text><text x="${x}" y="${H - 6}" text-anchor="middle">${b.label}</text>`;
+  });
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(alt)}">${g}</svg>`;
+  const svg = box.firstChild;
+  svg.onpointermove = e => { const b = bars[Math.floor(((e.clientX - svg.getBoundingClientRect().left) * W / svg.clientWidth - L) / slot)]; if (b) tip(e, b.title, b.parts.map(([a, v, c]) => [a, fmt(v), c])); else $('#tip').hidden = true; };
+  svg.onpointerleave = () => { $('#tip').hidden = true; };
+}
+function pair(t) {
+  // Equal slices, so no bar looks short only because it covers fewer days.
+  const n = ui.days, size = n === 7 ? 1 : n === 30 ? 5 : 10, all = t.days.map((_, i) => ui.data.sites.reduce((k, s) => k + s.series[i].sessions, 0));
+  columns($('#mix'), Array.from({ length: n / size | 0 }, (_, k) => {
+    const from = k * size, to = from + size - 1, sum = f => { let c = 0; for (let i = from; i <= to; i++) c += f(i); return c; }, real = sum(i => t.days[i].real), noise = Math.max(0, sum(i => all[i]) - real);
+    return { label: day(t.days[from].date), title: size > 1 ? `${day(t.days[from].date)} to ${day(t.days[to].date)}` : day(t.days[from].date, { weekday: 'short', month: 'short', day: 'numeric' }), above: real + noise ? `${pct(real, real + noise)}%` : '', parts: [['Real visits', real, '#0c2340'], ['Bots or left at once', noise, '#c3ccd8']] };
+  }), 'Real visits and noise over time');
+  const sites = t.live.filter(s => s.current.real), week = Array.from({ length: 7 }, () => sites.map(() => 0));
+  t.days.forEach((d, i) => { const k = (new Date(d.date + 'T12:00:00Z').getUTCDay() + 6) % 7; sites.forEach((s, j) => { week[k][j] += s.series[i].real; }); });
+  const names = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], sums = week.map(r => r.reduce((a, b) => a + b, 0));
+  $('#week-note').innerHTML = sites.length ? `<span class="legend">${sites.map(s => `<span><i class="b" style="--c:${s.color}"></i>${esc(s.name)}</span>`).join('')}</span>` : 'No real visits in this period';
+  columns($('#week'), names.map((name, k) => ({ label: name.slice(0, 3), title: name, above: fmt(sums[k]), parts: sites.map((s, j) => [s.name, week[k][j], s.color]) })), 'Real visits by day of the week');
+}
+
 function tip(e, date, rows) {
   const t = $('#tip');
-  t.innerHTML = `<b>${day(date, { weekday: 'short', month: 'short', day: 'numeric' })}</b>` + rows.map(([a, b, c]) => `<div><span class="${c ? 'key' : ''}" style="--c:${c ?? ''}">${esc(a)}</span><span>${esc(b)}</span></div>`).join('');
+  t.innerHTML = `<b>${/^\d{4}-/.test(date) ? day(date, { weekday: 'short', month: 'short', day: 'numeric' }) : esc(date)}</b>` + rows.map(([a, b, c]) => `<div><span class="${c ? 'key' : ''}" style="--c:${c ?? ''}">${esc(a)}</span><span>${esc(b)}</span></div>`).join('');
   t.hidden = false;
   t.style.left = Math.max(10, e.clientX + 18 + t.offsetWidth > innerWidth - 10 ? e.clientX - t.offsetWidth - 18 : e.clientX + 18) + 'px';
   t.style.top = Math.max(10, Math.min(e.clientY - t.offsetHeight - 14, innerHeight - t.offsetHeight - 10)) + 'px';
@@ -199,7 +228,7 @@ function draw() {
   const t = totals(), data = page() === 'data';
   $('#body').hidden = $('#lead').hidden = data; $('#data').hidden = !data; document.body.classList.toggle('dense', data);
   lead(t); if (data) return dense();
-  alerts(); kpis(t); chart(t); notes(t); table(t); detail(); messages();
+  alerts(); kpis(t); chart(t); pair(t); notes(t); table(t); detail(); messages();
 }
 async function load() {
   try {
@@ -231,7 +260,7 @@ $('#refresh').addEventListener('click', async e => {
   b.disabled = false; b.textContent = 'Update now';
 });
 let w = innerWidth;
-addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; if (ui.data && page() === 'overview') chart(totals()); } });
+addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; if (ui.data && page() === 'overview') { chart(totals()); pair(totals()); } } });
 addEventListener('hashchange', () => { scrollTo(0, 0); draw(); });
 setInterval(() => { if (!document.hidden) load(); }, 15 * 60_000);
 press(); load();

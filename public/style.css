@@ -34,7 +34,9 @@ h1{font-size:clamp(2rem,1.2rem + 2.5vw,3.25rem);line-height:1.1;font-weight:500;
 .kpis p{color:var(--soft);font-size:.9375rem}
 .up{color:var(--up);font-weight:600}.down{color:var(--down);font-weight:600}
 
-#body>section,.split{margin-top:56px}
+#body>section,.split,.pair{margin-top:56px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:56px}
+.pair p{color:var(--soft);margin:4px 0 14px;min-height:24px}.pair .legend{margin:0}.pair svg{touch-action:pan-y}
 .split{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:56px}
 .head{display:flex;justify-content:space-between;align-items:baseline;gap:12px 24px;flex-wrap:wrap}
 .tabs{display:flex;gap:20px}
@@ -46,7 +48,7 @@ h1{font-size:clamp(2rem,1.2rem + 2.5vw,3.25rem);line-height:1.1;font-weight:500;
 .legend i.d{width:9px;height:9px;border:0;background:var(--ink);transform:rotate(45deg)}
 svg{display:block;width:100%;height:auto;overflow:visible}
 svg text{font:inherit;font-size:14px;fill:var(--soft)}
-#chart svg{touch-action:pan-y}#chart text.end{font-size:15px;fill:var(--ink);font-weight:500}
+#chart svg{touch-action:pan-y}text.end{font-size:15px;fill:var(--ink);font-weight:500}
 #notes{border-top:2px solid var(--rule);margin-top:14px}
 #notes p{padding:14px 0;border-bottom:1px solid var(--line);color:var(--soft)}
 #notes b{display:block;color:var(--ink);font-weight:600}
@@ -127,7 +129,7 @@ main{padding-bottom:88px}
   .lead{padding:36px 0 28px}.lead p{font-size:1.0625rem}
   .kpis{grid-template-columns:1fr 1fr}.kpis div,.kpis div:nth-child(n){padding:14px 14px 16px;border-left:1px solid var(--line);border-bottom:0}.kpis div:nth-child(-n+4){border-bottom:1px solid var(--line)}
   .kpis div:nth-child(odd){padding-left:0;border-left:0}.kpis dd{font-size:2rem}
-  #body>section,.split{margin-top:44px}.cols{grid-template-columns:minmax(0,1fr)}
+  #body>section,.split,.pair{margin-top:44px}.pair{grid-template-columns:minmax(0,1fr);gap:44px}.cols{grid-template-columns:minmax(0,1fr)}
   #sites thead{position:absolute;clip-path:inset(50%)}#sites table,#sites tbody{display:block}
   .dense .wrap{width:calc(100% - 36px)}.two{grid-template-columns:minmax(0,1fr)}
   .period{margin-left:0!important}
