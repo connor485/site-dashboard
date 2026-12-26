@@ -88,7 +88,9 @@ export async function report(env: E, days: number, now = Date.now()) {
       events: names.map(label => { const m = ev.filter(r => EVENTS[r.name].label === label && r.date >= first && r.date <= last); return { label, kind: EVENTS[m[0].name].kind, value: m.reduce((n, r) => n + r.count, 0) }; }),
     };
   });
-  return { days, sites };
+  const saved = await env.DB.prepare('SELECT site, created_at, name, email, company, body, emailed FROM leads ORDER BY created_at DESC LIMIT 10').all<{ site: string; created_at: number; name: string; email: string; company: string; body: string; emailed: number }>();
+  const messages = saved.results.map(m => ({ ...m, site: SITES.find(s => s.id === m.site)?.name ?? m.site, color: SITES.find(s => s.id === m.site)?.color ?? null }));
+  return { days, sites, messages };
 }
 
 const HEADERS = {

@@ -14,6 +14,7 @@ const env = environment({ ...(empty ? { GA4_SERVICE_ACCOUNT: undefined } : {}), 
   try { return new Response(await readFile(new URL('../public' + f, import.meta.url)), { headers: { 'content-type': types[f.split('.').pop()!] } }); } catch { return new Response('', { status: 404 }); }
 } } });
 await syncAll(env);
+env.DB.raw.prepare('INSERT INTO leads VALUES (?,?,?,?,?,?,?,?)').run('1', 'solarapro', Date.now() - 7e6, 'Sample Person', 'sample@example.com', 'Sample Cold Storage', 'State or region: Colorado\n\nTwo warehouse roofs, about 60,000 square feet each.', 1);
 createServer(async (q, s) => {
   const r = await worker.fetch!(new Request('http://localhost:8788' + q.url, { method: q.method, headers: { 'cf-access-jwt-assertion': await pass(), 'x-dashboard': String(q.headers['x-dashboard'] ?? '') } }) as any, env, {} as any);
   s.writeHead(r.status, Object.fromEntries(r.headers)); s.end(Buffer.from(await r.arrayBuffer()));

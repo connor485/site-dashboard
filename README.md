@@ -28,3 +28,9 @@ keeps the history in a D1 database, and only answers people signed in through Cl
 5. Worker settings, Variables and Secrets: add secret `GA4_SERVICE_ACCOUNT` with the whole JSON file as its value.
 
 To add a site, add it to `src/sites.ts` and repeat step 4 for its property.
+
+## Form receiver
+
+`forms/` is a second, public Worker (`site-forms`) that takes contact forms from the sites listed in `forms/src/index.ts`,
+saves each one to the `leads` table and emails it. Deploy it from this repo with root directory `/` and deploy command
+`npx wrangler deploy -c forms/wrangler.jsonc`. It must stay public: do not put Cloudflare Access in front of it.

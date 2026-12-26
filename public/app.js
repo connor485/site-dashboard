@@ -129,11 +129,16 @@ function detail() {
   svg.onpointerleave = () => { dot.setAttribute('visibility', 'hidden'); $('#tip').hidden = true; };
 }
 
+function messages() {
+  const list = ui.data.messages ?? [];
+  $('#messages').innerHTML = list.length ? `<h2>Latest messages</h2>${list.map(m => `<details style="--c:${m.color ? (dark.matches ? m.color.dark : m.color.light) : 'var(--soft)'}"><summary><span class="key"><b>${esc(m.name)}</b>${m.company ? `, ${esc(m.company)}` : ''}</span><span>${esc(m.site)}, ${new Date(m.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span></summary><p>${esc(m.body)}</p><a href="mailto:${encodeURIComponent(m.email)}">Email ${esc(m.email)}</a>${m.emailed ? '' : '<p class="warn">The email alert for this one did not send.</p>'}</details>`).join('')}` : '';
+}
+
 function draw() {
   document.querySelectorAll('[data-days]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.days === ui.days));
   document.querySelectorAll('[data-scale]').forEach(b => b.setAttribute('aria-pressed', b.dataset.scale === ui.scale));
   if (!ui.data) return;
-  headline(); ridges(); alerts(); table(); detail();
+  headline(); ridges(); alerts(); table(); messages(); detail();
 }
 function pick(id) { ui.site = id; store.set('site', id); table(); detail(); }
 
