@@ -8,6 +8,7 @@ export function fakeD1() {
   db.exec(readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0002_real_visits.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0003_leads.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0005_sync_errors.sql', import.meta.url), 'utf8'));
   let queue: Promise<void> = Promise.resolve(); // D1 runs batches one after another
   const prepare = (sql: string) => {
     let args: any[] = [];

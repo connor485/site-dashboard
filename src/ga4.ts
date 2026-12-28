@@ -2,7 +2,8 @@ import { EVENTS, PERIODS } from './sites.ts';
 
 export class SyncError extends Error {
   state: 'setup' | 'error';
-  constructor(state: 'setup' | 'error', message: string) { super(message); this.state = state; }
+  detail: string;
+  constructor(state: 'setup' | 'error', message: string, detail = '') { super(message); this.state = state; this.detail = detail; }
 }
 export type Totals = { users: number; sessions: number; views: number; engaged: number; real: number };
 export type Ranked = { name: string; value: number }[];
@@ -32,14 +33,21 @@ export async function googleToken(secret: string): Promise<string> {
   return ((await res.json()) as { access_token: string }).access_token;
 }
 
-async function google<T>(token: string, url: string, body?: unknown): Promise<T> {
+// Google answers 429 for several different limits and 5xx when it is busy. Both usually clear within seconds.
+export const RETRY = { waits: [2_000, 8_000] };
+async function google<T>(token: string, url: string, body?: unknown, tries = 0): Promise<T> {
   const res = await fetch(url, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   if (res.ok) return (await res.json()) as T;
-  const detail = await res.text();
-  if (/SERVICE_DISABLED|has not been used in project/.test(detail)) throw new SyncError('setup', `Turn on the Google Analytics ${url.includes('admin') ? 'Admin' : 'Data'} API in the Google Cloud project that holds the service account.`);
-  if (res.status === 403) throw new SyncError('setup', 'Google says the dashboard cannot read this property. Add the service account as a Viewer in GA4.');
-  if (res.status === 429) throw new SyncError('error', 'Google Analytics is over its hourly quota. The next hourly update will try again.');
-  throw new SyncError('error', `Google Analytics returned an error (${res.status}).`);
+  const detail = `${res.status} ${await res.text()}`.replace(/\s+/g, ' ').slice(0, 1000);
+  if ((res.status === 429 || res.status >= 500) && tries < RETRY.waits.length) {
+    console.warn(JSON.stringify({ event: 'google_retry', try: tries + 1, detail }));
+    await new Promise(r => setTimeout(r, RETRY.waits[tries]));
+    return google(token, url, body, tries + 1);
+  }
+  if (/SERVICE_DISABLED|has not been used in project/.test(detail)) throw new SyncError('setup', `Turn on the Google Analytics ${url.includes('admin') ? 'Admin' : 'Data'} API in the Google Cloud project that holds the service account.`, detail);
+  if (res.status === 403) throw new SyncError('setup', 'Google says the dashboard cannot read this property. Add the service account as a Viewer in GA4.', detail);
+  if (res.status === 429) throw new SyncError('error', 'Google is limiting how often the dashboard can ask for data. It keeps trying every hour, and no visits are lost.', detail);
+  throw new SyncError('error', `Google Analytics returned an error (${res.status}). The dashboard keeps trying every hour.`, detail);
 }
 
 // Finds the numeric property ID behind a G- measurement ID, among the properties the service account can see.
@@ -89,17 +97,21 @@ export async function pullGa4(token: string, property: string, backfillDays: num
 
   const TAGGED = ['sessionSourceMedium', 'sessionCampaignName'];
 
-  const [a, b, c, d] = await Promise.all([
-    run([
+  // One batch at a time: Google allows only 10 questions at once per site, and each batch holds up to 5.
+  const batches = [[
       { dateRanges: recent, dimensions: [{ name: 'date' }], metrics: METRICS, limit: '1000' },
       { dateRanges: recent, dimensions: [{ name: 'date' }, { name: 'eventName' }], metrics: [{ name: 'eventCount' }], limit: '10000',
         dimensionFilter: { filter: { fieldName: 'eventName', inListFilter: { values: Object.keys(EVENTS) } } } },
       ...PERIODS.map(n => ({ dateRanges: both(n), metrics: METRICS })),
-    ]),
-    run([...Object.values(DIMS).map(d => by('sessions', false, d)), by('sessions', false, ...TAGGED)]),
-    run([...Object.values(DIMS).map(d => by('engagedSessions', true, d)), by('engagedSessions', true, 'dayOfWeek', 'hour')]),
-    run([{ dateRanges: recent, dimensions: [{ name: 'date' }], metrics: STAYED, dimensionFilter: REAL, limit: '1000' }, ...PERIODS.map(n => ({ dateRanges: both(n), metrics: STAYED, dimensionFilter: REAL })), by('engagedSessions', true, ...TAGGED)]),
-  ]);
+    ],
+    [...Object.values(DIMS).map(d => by('sessions', false, d)), by('sessions', false, ...TAGGED)],
+    [...Object.values(DIMS).map(d => by('engagedSessions', true, d)), by('engagedSessions', true, 'dayOfWeek', 'hour')],
+    [{ dateRanges: recent, dimensions: [{ name: 'date' }], metrics: STAYED, dimensionFilter: REAL, limit: '1000' }, ...PERIODS.map(n => ({ dateRanges: both(n), metrics: STAYED, dimensionFilter: REAL })), by('engagedSessions', true, ...TAGGED)],
+  ];
+  const answers: Report[][] = [];
+  for (const q of batches) answers.push(await run(q));
+  const [a, b, c, d] = answers;
+
   const rowsIn = (r: Report, n: number) => (r.rows ?? []).filter(x => x.dimensionValues!.at(-1)!.value === `p${n}`);
   const split = (i: number, n: number): Split => {
     const out = new Map(rowsIn(b[i], n).map(x => [x.dimensionValues![0].value, { name: x.dimensionValues![0].value, all: Number(x.metricValues[0].value), real: 0 }]));

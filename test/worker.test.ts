@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker, { report, syncAll } from '../src/index.ts';
+import { RETRY } from '../src/ga4.ts';
 import { AUD, environment, install, pass, type World } from './fake.ts';
 
-console.log = console.error = () => {};
+console.log = console.warn = console.error = () => {};
 const world = (o: Partial<World> = {}): World => { const w = { visits: () => 10, events: () => ({}), calls: [], ...o }; install(w); return w; };
 const get = async (env: any, path: string, token?: string, init: any = {}) => worker.fetch!(new Request('https://d.test' + path, { ...init, headers: { ...(token ? { 'cf-access-jwt-assertion': token } : {}), ...init.headers } }) as any, env, {} as any);
 
@@ -100,4 +101,19 @@ test('only links Connor tagged show up as tagged links', async () => {
   world({ visits: () => 100 }); const env = environment(); await syncAll(env);
   assert.deepEqual((await report(env, 30)).sites[0].tagged[0], { name: 'linkedin / social|battery-post', all: 360, real: 144 });
   assert.ok(!(await report(env, 30)).sites[0].tagged.some(t => t.name.includes('(')));
+});
+test('Google gets one batch at a time, and a brief refusal is retried', async () => {
+  RETRY.waits = [1, 1]; let left = 2, now = 0, most = 0;
+  world({ status: p => p === '222' && left-- > 0 ? 429 : 200 }); const env = environment(), real = globalThis.fetch;
+  globalThis.fetch = (async (i: any, o: any) => { const mine = String(i).includes('properties/222:'); if (mine) most = Math.max(most, ++now); await new Promise(r => setTimeout(r, 1)); const r = await real(i, o); if (mine) now--; return r; }) as any;
+  await syncAll(env);
+  assert.equal(most, 1); assert.ok((await report(env, 30)).sites.every(s => s.state === 'ok'));
+});
+test('a missed hour stays quiet, three hours behind does not, and the reason is kept', async () => {
+  RETRY.waits = [1, 1]; let s = 200; world({ status: p => p === '222' ? s : 200 }); const env = environment();
+  await syncAll(env); s = 429; await syncAll(env);
+  assert.ok((await report(env, 30)).sites.every(x => x.state === 'ok'));
+  const later = (await report(env, 30, Date.now() + 4 * 36e5)).sites.filter(x => /limiting/.test(x.message));
+  assert.equal(later.length, 1); assert.equal(later[0].state, 'error');
+  assert.match((env.DB as any).raw.prepare('SELECT detail FROM sync_errors').get().detail, /^429 /);
 });

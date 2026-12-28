@@ -34,9 +34,14 @@ async function syncSite(env: E, site: Site, token: string | null, tokenError: un
   } catch (e) {
     const known_ = e instanceof SyncError;
     const state = known_ ? e.state : 'error', message = known_ ? e.message : 'The last update failed. The next hourly update will try again.';
-    console.error(JSON.stringify({ event: 'sync', site: site.id, state, error: e instanceof Error ? e.message : String(e) }));
-    await env.DB.prepare('INSERT OR REPLACE INTO sync (site, state, message, tried_at, ok_at, property_id, time_zone) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(site.id, state, message, now, known?.ok_at ?? null, known?.property_id ?? null, known?.time_zone ?? null).run();
+    const detail = (known_ && e.detail) || (e instanceof Error ? e.message : String(e));
+    console.error(JSON.stringify({ event: 'sync', site: site.id, state, error: detail }));
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO sync_errors (site, at, detail) VALUES (?, ?, ?)').bind(site.id, now, detail),
+      env.DB.prepare('DELETE FROM sync_errors WHERE at < ?').bind(now - 60 * 864e5),
+      env.DB.prepare('INSERT OR REPLACE INTO sync (site, state, message, tried_at, ok_at, property_id, time_zone) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(site.id, state, message, now, known?.ok_at ?? null, known?.property_id ?? null, known?.time_zone ?? null),
+    ]);
   }
 }
 
@@ -74,6 +79,8 @@ export async function report(env: E, days: number, now = Date.now()) {
     const quiet = [today, last, addDays(today, -2)].every(d => !(rows.get(d)?.sessions));
     const late = s?.ok_at != null && now - s.ok_at > 3 * 36e5;
     let state = s?.state ?? 'setup', message = s?.message ?? 'Waiting for the first hourly update.';
+    // One missed hour fixes itself, so say something only once a site is really behind. Setup problems show at once.
+    if (state === 'error' && s?.ok_at != null && !late) { state = 'ok'; message = ''; }
     if (state === 'ok' && before >= 2 && quiet) { state = 'silent'; message = `No visits recorded since ${addDays(today, -3)}. It normally gets about ${Math.round(before)} a day, so check that the tracking tag is still on the site.`; }
     else if (state === 'ok' && late) { state = 'error'; message = 'The hourly update has stopped running.'; }
     const names = [...new Set(ev.filter(r => r.date >= first && r.date <= last).map(r => EVENTS[r.name].label))];
