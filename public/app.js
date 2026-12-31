@@ -52,7 +52,7 @@ function notes({ now, days, live }) {
   else { const best = [...live].sort((a, b) => b.current.leads - a.current.leads)[0]; out.push([`${best.name} brings the leads`, `${fmt(best.current.leads)} of ${plural(now.leads, 'lead')} came from ${best.name}.`]); }
   if (top?.current.real && live.length > 1) out.push([`${top.name} drives ${pct(top.current.real, now.real)}% of real visits`, `${fmt(top.current.real)} of ${fmt(now.real)}. ${by[1].current.real ? `${by[1].name} is next with ${fmt(by[1].current.real)}.` : 'The other sites had none.'}`]);
   const junk = now.sessions - now.real;
-  if (junk > now.real) out.push([`${pct(junk, now.sessions)}% of traffic is noise`, `${fmt(junk)} of ${plural(now.sessions, 'visit')} were bots, from outside the US, or gone within seconds. They are left out of the real numbers.`]);
+  if (junk > now.real) out.push([`${pct(junk, now.sessions)}% of traffic is noise`, `${fmt(junk)} of ${plural(now.sessions, 'visit')} were bots, from outside the US, from Broomfield, or gone within seconds. They are left out of the real numbers.`]);
   const seen = live.flatMap(s => s.sources), all = seen.reduce((n, x) => n + x.value, 0), blind = seen.filter(x => /^\((direct|not set)\)/.test(x.name)).reduce((n, x) => n + x.value, 0);
   if (all && blind / all >= .5) out.push([`${pct(blind, all)}% of real visits have no known source`, 'They typed the address or used an untagged link. Tagged links in emails and posts would show what is working.']);
   const peak = days.reduce((a, b) => b.real > a.real ? b : a);
@@ -241,7 +241,7 @@ function dense(focus) {
   $('#data').innerHTML = `${matrix}
     <div class="filter" role="group" aria-label="Show data for"><span>Below, show</span><button data-only="" aria-pressed="${!ui.only}">All sites</button>${all.map(s => `<button data-only="${s.id}" aria-pressed="${ui.only === s.id}">${esc(s.name)}</button>`).join('')}</div>
     ${ledger}${when}
-    <div class="two">${grid('source', 'Traffic sources', merge('source'), [label('Source', source), ...tail], first)}${grid('city', 'Cities', merge('city'), [label('City', known), ...tail], first, 'Only US cities count as real. Boardman, The Dalles, Council Bluffs and Ashburn are data centers, so they count as bots.')}</div>
+    <div class="two">${grid('source', 'Traffic sources', merge('source'), [label('Source', source), ...tail], first)}${grid('city', 'Cities', merge('city'), [label('City', known), ...tail], first, 'Only US cities count as real. Broomfield is left out because those visits are most likely yours. Boardman, The Dalles, Council Bluffs and Ashburn are data centers.')}</div>
     <div class="two">${grid('page', 'Pages', pages, [label('Page', path), ...tail, ...(sites.length > 1 ? [['Site', r => r.s.name, r => td(dot(r.s))]] : [])], first)}
     <div>${grid('device', 'Devices', merge('device'), [label('Device', s => s ? s[0].toUpperCase() + s.slice(1) : 'Unknown'), ...tail], first)}${grid('contact', 'Contact and leads', contact, [['Action', r => r.label, r => td(esc(r.label))], ['Count', r => r.value, r => td(fmt(r.value), 'b')], ['Site', r => r.s.name, r => td(dot(r.s))]], first)}</div></div>`;
   document.querySelector('.ledger .scroll').scrollTop = keep;

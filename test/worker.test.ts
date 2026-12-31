@@ -117,3 +117,9 @@ test('a missed hour stays quiet, three hours behind does not, and the reason is 
   assert.equal(later.length, 1); assert.equal(later[0].state, 'error');
   assert.match((env.DB as any).raw.prepare('SELECT detail FROM sync_errors').get().detail, /^429 /);
 });
+test('every real-visit question to Google leaves out Broomfield, on every site', async () => {
+  world(); const real = globalThis.fetch, asked: Record<string, boolean[]> = {};
+  globalThis.fetch = (async (i: any, o: any) => { const id = /properties\/(\d+):/.exec(String(i))?.[1]; if (id) for (const r of JSON.parse(o.body).requests) if (r.dimensionFilter?.andGroup) (asked[id] ??= []).push(JSON.stringify(r.dimensionFilter).includes('"Broomfield"')); return real(i, o); }) as any;
+  await syncAll(environment());
+  assert.equal(Object.keys(asked).length, 3); assert.ok(Object.values(asked).flat().every(Boolean));
+});

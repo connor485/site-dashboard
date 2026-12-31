@@ -74,11 +74,13 @@ const totals = (r?: Row): Totals => { const [users, sessions, views, engaged] = 
 // or a screen size that only automated browsers use.
 // Set from the December 2026 traffic: 61 of 220 Solara Pro visits came from Boardman (Amazon), none engaged.
 const BOT_CITIES = ['Boardman', 'The Dalles', 'Council Bluffs', 'Ashburn'];
+// Connor lives here, so these visits are most likely his own. Leads are counted separately and are not affected.
+const OWN_CITIES = ['Broomfield'];
 const BOT_SCREENS = ['800x600', '1024x1024', '1280x1200', '1280x1280', '1600x1200'];
 const inList = (fieldName: string, values: string[]) => ({ filter: { fieldName, inListFilter: { values } } });
 const REAL = { andGroup: { expressions: [
   { filter: { fieldName: 'countryId', stringFilter: { value: 'US' } } },
-  { notExpression: { orGroup: { expressions: [inList('city', BOT_CITIES), inList('screenResolution', BOT_SCREENS)] } } },
+  { notExpression: { orGroup: { expressions: [inList('city', [...BOT_CITIES, ...OWN_CITIES]), inList('screenResolution', BOT_SCREENS)] } } },
 ] } };
 const STAYED = [{ name: 'engagedSessions' }];
 const iso = (d: string) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
