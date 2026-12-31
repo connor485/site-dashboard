@@ -10,9 +10,9 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "site-dashboard", "database_id": "a0a2499e-cc45-4824-8bfd-8121fbeb7e04", "migrations_dir": "migrations" }
   ],
-  "triggers": { "crons": ["7 * * * *"] },
+  "triggers": { "crons": ["7 * * * *", "37 */3 * * *"] },
   "observability": { "enabled": true, "traces": { "enabled": true } },
   // Cloudflare Access details. Not secret. Until both are filled in, the dashboard refuses every request.
   "vars": { "ACCESS_TEAM_DOMAIN": "dark-morning-6520.cloudflareaccess.com", "ACCESS_AUD": "a74b6175abd018a1df7f5580ba0acc4cac45c095bdfcb652c4316bce7c16ca5e" }
-  // Entered in the Cloudflare dashboard, never here: GA4_SERVICE_ACCOUNT, and nothing else.
+  // Entered in the Cloudflare dashboard, never here: GA4_SERVICE_ACCOUNT and META_TOKEN.
 }

@@ -9,6 +9,7 @@ export function fakeD1() {
   db.exec(readFileSync(new URL('../migrations/0002_real_visits.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0003_leads.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0005_sync_errors.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0007_social.sql', import.meta.url), 'utf8'));
   let queue: Promise<void> = Promise.resolve(); // D1 runs batches one after another
   const prepare = (sql: string) => {
     let args: any[] = [];
@@ -83,3 +84,21 @@ export function install(w: World) {
 }
 export const environment = (over = {}) => ({ DB: fakeD1(), ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, GA4_SERVICE_ACCOUNT: SERVICE_ACCOUNT,
   ASSETS: { fetch: async () => new Response('page') }, ...over }) as any;
+
+// Meta's API for one small page with a linked Instagram account.
+export function installMeta(o: { small?: boolean; bad?: number; pages?: any[]; noInsta?: boolean } = {}) {
+  const before = globalThis.fetch, asked: string[] = [];
+  globalThis.fetch = (async (i: any, init: any) => {
+    const url = String(i); if (!url.startsWith('https://graph.facebook.com/')) return before(i, init);
+    asked.push(url); if (/token/i.test(url.replace('access_token,', '').replace('access_token', ''))) throw new Error('key in address');
+    const ok = (b: unknown, status = 200) => Response.json(b, { status }), q = new URL(url).searchParams, day = (n: number) => addDays(dayIn('America/Los_Angeles', Date.now()), -n);
+    if (o.bad) return ok({ error: { code: o.bad, message: 'x' } }, 400);
+    if (url.includes('me/accounts')) return ok({ data: o.pages ?? [{ id: 'P', name: 'Pearl Street Web Company', followers_count: 41, access_token: 'pt', ...(o.noInsta ? {} : { instagram_business_account: { id: 'I', followers_count: 63 } }) }] });
+    if (url.includes('/P/insights')) return ok({ data: o.small ? [] : [{ name: q.get('metric'), values: Array.from({ length: 60 }, (_, k) => ({ value: 5 + (k * 7) % 13, end_time: day(59 - k) + 'T08:00:00+0000' })) }] });
+    if (url.includes('/P/posts')) { if (o.small && q.get('fields')!.includes('insights')) return ok({ error: { code: 100 } }, 400); return ok({ data: [{ id: 'P_1', message: 'New site for a Broomfield fence company', created_time: day(4) + 'T18:00:00+0000', permalink_url: 'https://www.facebook.com/P/posts/1', shares: { count: 1 }, reactions: { summary: { total_count: 6 } }, comments: { summary: { total_count: 2 } }, ...(o.small ? {} : { insights: { data: [{ values: [{ value: 140 }] }] } }) }] }); }
+    if (url.includes('/I/insights')) return ok(q.get('metric') === 'reach' ? { data: [{ name: 'reach', values: Array.from({ length: 28 }, (_, k) => ({ value: 9 + k % 5, end_time: day(27 - k) + 'T08:00:00+0000' })) }] } : { data: [{ name: 'views', total_value: { value: 20 } }, { name: 'total_interactions', total_value: { value: 3 } }, { name: 'profile_links_taps', total_value: { value: 1 } }] });
+    if (url.includes('/I/media')) return ok({ data: [{ id: 'M1', caption: 'Before and after: a salon in Englewood', timestamp: day(6) + 'T18:00:00+0000', permalink: 'https://www.instagram.com/p/1/', like_count: 11, comments_count: 2, insights: { data: [{ name: 'views', values: [{ value: 210 }] }, { name: 'saved', values: [{ value: 1 }] }, { name: 'shares', values: [{ value: 0 }] }] } }] });
+    throw new Error('unexpected ' + url);
+  }) as any;
+  return asked;
+}

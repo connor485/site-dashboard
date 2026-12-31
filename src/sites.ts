@@ -30,3 +30,14 @@ export const EVENTS: Record<string, { kind: 'lead' | 'intent' | 'sale'; label: s
   purchase:          { kind: 'sale', label: 'Paid' },
 };
 export const PERIODS = [7, 30, 90] as const;
+
+// Social accounts, each shown under one of the sites above. meta: read from Facebook's API with META_TOKEN.
+// upload: filled by LinkedIn export files dropped on the Social tab, until LinkedIn grants direct access.
+export type Social = { id: string; site: string; network: 'Facebook' | 'Instagram' | 'LinkedIn'; label: string; how: 'meta' | 'upload'; url: string; sends: RegExp };
+export const META_PAGE = /pearl\s*street/i; // which Page to use when the key can see more than one
+export const SOCIAL: Social[] = [
+  { id: 'ps-facebook', site: 'pearlstreet', network: 'Facebook', label: 'Facebook page', how: 'meta', url: 'https://www.facebook.com/profile.php?id=61597527607511', sends: /facebook|^fb\b/i },
+  { id: 'ps-instagram', site: 'pearlstreet', network: 'Instagram', label: 'Instagram', how: 'meta', url: 'https://www.instagram.com/pearlstreetwebco/', sends: /instagram|^ig\b/i },
+  { id: 'sp-linkedin', site: 'solarapro', network: 'LinkedIn', label: 'LinkedIn page', how: 'upload', url: 'https://www.linkedin.com/company/solara-pro/', sends: /linkedin|lnkd/i },
+  { id: 'ch-linkedin', site: 'connorhaney', network: 'LinkedIn', label: 'LinkedIn profile', how: 'upload', url: 'https://www.linkedin.com/in/connor-haney-9142895b', sends: /linkedin|lnkd/i },
+];

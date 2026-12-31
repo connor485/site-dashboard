@@ -2,7 +2,8 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import worker, { syncAll } from '../src/index.ts';
-import { environment, install, pass } from './fake.ts';
+import { syncSocial } from '../src/social.ts';
+import { environment, install, installMeta, pass } from './fake.ts';
 const noise = (n: number) => { const x = Math.sin(n * 127.1) * 43758.5; return x - Math.floor(x); };
 const empty = process.argv.includes('--empty');
 install({ calls: [],
@@ -14,8 +15,10 @@ const env = environment({ ...(empty ? { GA4_SERVICE_ACCOUNT: undefined } : {}), 
   try { return new Response(await readFile(new URL('../public' + f, import.meta.url)), { headers: { 'content-type': types[f.split('.').pop()!] } }); } catch { return new Response('', { status: 404 }); }
 } } });
 await syncAll(env);
+if (!process.argv.includes('--no-meta')) { installMeta(); env.META_TOKEN = 'k'; for (let i = 0; i < 3; i++) await syncSocial(env); }
 env.DB.raw.prepare('INSERT INTO leads VALUES (?,?,?,?,?,?,?,?)').run('1', 'solarapro', Date.now() - 7e6, 'Sample Person', 'sample@example.com', 'Sample Cold Storage', 'State or region: Colorado\n\nTwo warehouse roofs, about 60,000 square feet each.', 1);
 createServer(async (q, s) => {
-  const r = await worker.fetch!(new Request('http://localhost:8788' + q.url, { method: q.method, headers: { 'cf-access-jwt-assertion': await pass(), 'x-dashboard': String(q.headers['x-dashboard'] ?? '') } }) as any, env, {} as any);
+  const chunks: Buffer[] = []; for await (const c of q) chunks.push(c as Buffer);
+  const r = await worker.fetch!(new Request('http://localhost:8788' + q.url, { method: q.method, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}), headers: { 'cf-access-jwt-assertion': await pass(), 'x-dashboard': String(q.headers['x-dashboard'] ?? '') } }) as any, env, {} as any);
   s.writeHead(r.status, Object.fromEntries(r.headers)); s.end(Buffer.from(await r.arrayBuffer()));
 }).listen(8788, () => console.log('ready'));

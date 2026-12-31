@@ -1,3 +1,4 @@
+import { openFile } from '/linkedin.js';
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const fmt = n => Number(n).toLocaleString('en-US');
@@ -6,7 +7,7 @@ const plural = (n, one, many = one + 's') => `${fmt(n)}\u00a0${n === 1 ? one : m
 const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const ui = { days: +store.get('days', 30), view: store.get('view', 'total'), site: store.get('site', ''), data: null, only: '', sort: {} };
-const page = () => ['data', 'links'].find(p => location.hash === '#' + p) ?? 'overview';
+const page = () => ['social', 'data', 'links'].find(p => location.hash === '#' + p) ?? 'overview';
 if (![7, 30, 90].includes(ui.days)) ui.days = 30;
 
 // Everything on the page reads from this: one line of totals, and each site's days.
@@ -155,8 +156,55 @@ function detail() {
   const links = [['Open site', s.url], ['Google Analytics', s.links.ga4], ['Clarity recordings', s.links.clarity]].filter(l => l[1]);
   const funnel = [['All traffic', c.sessions], ['Real visits', c.real, c.sessions && `${pct(c.real, c.sessions)}% of traffic`], ['Started contact', c.intent], ['Leads', c.leads]].map(([name, value, note]) => ({ name, value, note }));
   el.innerHTML = `<div class="dh"><h2>${esc(s.name)}</h2>${links.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${t}</a>`).join('')}</div>
-    <div class="cols">${bars('From visit to lead', funnel, '')}${bars('Where real visits came from', s.sources.map(x => ({ ...x, name: source(x.name) })), none)}${bars('Pages real visitors saw', s.pages.map(x => ({ ...x, name: path(x.name) })), none)}</div>`;
+    <div class="cols">${bars('From visit to lead', funnel, '')}${bars('Where real visits came from', s.sources.map(x => ({ ...x, name: source(x.name) })), none)}${bars('Pages real visitors saw', s.pages.map(x => ({ ...x, name: path(x.name) })), none)}</div>${socialLine(s)}`;
 }
+
+// The Social tab: Facebook and Instagram arrive by themselves, LinkedIn from its export files.
+const REACT = ['reaction, comment or share', 'reactions, comments and shares'];
+const some = (v, was) => v == null ? '<span class="none">Not shared</span>' : `${fmt(v)}${was != null ? `<small>${change(v, was)}</small>` : ''}`;
+function socialLine(s) {
+  const mine = (ui.data.social ?? []).filter(a => a.site === s.id && a.hasData); if (!mine.length) return '';
+  return `<div class="nest"><h3>Social</h3><a href="#social">See all social</a><ul>${mine.map(a => `<li><b>${esc(a.label)}</b>${[a.followers != null && plural(a.followers, 'follower'), a.current.views != null && plural(a.current.views, 'view'), a.current.engagements != null && plural(a.current.engagements, ...REACT), `${plural(a.visits.real, 'real visit')} sent to the site`].filter(Boolean).join('; ')}</li>`).join('')}</ul></div>`;
+}
+const waiting = a => a.how === 'upload' ? 'No LinkedIn file added yet.' : a.state === 'waiting' ? 'Waiting for the Meta key. Numbers appear after the first update.' : a.message;
+function social() {
+  const all = ui.data.social, n = ui.days, on = all.filter(a => a.hasData), size = n === 7 ? 1 : n === 30 ? 5 : 10;
+  const top = on.flatMap(a => a.posts.map(p => ({ ...p, a }))).sort((x, y) => (y.engagements ?? 0) - (x.engagements ?? 0))[0];
+  const sum = f => on.reduce((t, a) => t + (a.current[f] ?? 0), 0), sent = all.reduce((t, a) => t + a.visits.real, 0);
+  const said = Object.fromEntries(all.map(a => [a.id, $(`#s-${a.id}`)?.dataset.said ? $(`#s-${a.id}`).textContent : '']));
+  const row = a => `<tr><td><span class="key" style="--c:${a.color}"><b>${esc(a.label)}</b></span><small>${esc(a.siteName)}</small></td>` + (a.hasData
+    ? `<td>${a.followers == null ? '<span class="none">Not shared</span>' : fmt(a.followers)}${a.gained != null ? `<small>${a.gained ? `${a.gained > 0 ? '+' : '\u2212'}${fmt(Math.abs(a.gained))} in ${n} days` : 'No change'}</small>` : ''}</td><td>${some(a.current.views, a.previous.views)}</td><td>${some(a.current.reach, a.previous.reach)}</td><td>${some(a.current.engagements, a.previous.engagements)}</td><td>${fmt(a.visits.real)}<small>${fmt(a.visits.all)} in all</small></td><td>${a.through ? day(a.through) : a.updatedAt ? new Date(a.updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''}</td></tr>`
+    : `<td colspan="6" class="none wrap-ok">${esc(waiting(a))}</td></tr>`);
+  const post = p => `<li><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.text.split('\n')[0].slice(0, 110) || `Post from ${day(p.date)}`)}</a><span>${[day(p.date), p.views != null && plural(p.views, 'view'), plural(p.engagements ?? 0, ...REACT)].filter(Boolean).join('; ')}</span></li>`;
+  const how = a => a.id === 'sp-linkedin' ? 'On your LinkedIn page as admin, open Analytics, then use Export on the Content, Visitors and Followers tabs. Add all three files at once.' : 'On LinkedIn, open your post analytics, choose a date range and click Export.';
+  const panel = a => `<section><h2><span class="key" style="--c:${a.color}">${esc(a.label)}</span></h2><p>${esc(a.siteName)}. <a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">Open on ${a.network}</a></p>
+    ${a.state !== 'ok' && a.hasData ? `<p class="alert">${esc(a.message)}</p>` : ''}${a.note ? `<p>${esc(a.note)}</p>` : ''}
+    ${a.current.views ? `<h3>Views</h3><div data-chart="${a.id}"></div>` : ''}
+    ${a.hasData ? `<h3>Best posts</h3>${a.posts.length ? `<ol class="posts">${a.posts.map(post).join('')}</ol>` : `<p>No posts in the last ${n} days.</p>`}` : a.how === 'meta' ? `<p>${esc(waiting(a))}</p>` : ''}
+    ${a.how === 'upload' ? `<div class="drop"><label for="f-${a.id}">Add LinkedIn export files</label><input id="f-${a.id}" type="file" accept=".xls,.xlsx" multiple data-upload="${a.id}"><p role="status" id="s-${a.id}" ${said[a.id] ? 'data-said="1"' : ''}>${esc(said[a.id] || how(a))}</p></div>` : ''}</section>`;
+  $('#social').innerHTML = `<h1>${on.length ? `${plural(sum('views'), 'social view')}, ${plural(sent, 'real visit')} to your sites` : 'Social accounts'}</h1>
+    <p class="intro">${on.length ? `${plural(sum('engagements'), ...REACT)} in the last ${n} days.${top?.engagements ? ` The best post was on your ${esc(top.a.label)}.` : ''}` : 'Facebook and Instagram fill in once the Meta key is added. LinkedIn fills in from its export files.'}</p>
+    <section class="grid accounts"><h2>Accounts</h2><div class="scroll" tabindex="0" role="region" aria-label="Accounts"><table><thead><tr><th>Account</th><th>Followers</th><th>Views</th><th title="Each day's unique viewers, added up">Daily reach</th><th title="Reactions, comments and shares">Engagement</th><th>Real visits sent</th><th>Data through</th></tr></thead><tbody>${all.map(row).join('')}</tbody></table></div></section>
+    <div class="pair">${all.map(panel).join('')}</div>`;
+  for (const a of all) {
+    const box = document.querySelector(`[data-chart="${a.id}"]`); if (!box) continue;
+    columns(box, Array.from({ length: n / size | 0 }, (_, k) => { const s = a.series.slice(k * size, k * size + size), v = s.reduce((t, d) => t + (d.views ?? 0), 0); return { label: day(s[0].date), title: size > 1 ? `${day(s[0].date)} to ${day(s.at(-1).date)}` : day(s[0].date), above: fmt(v), parts: [['Views', v, a.color]] }; }), `${a.label} views`);
+  }
+}
+async function upload(input) {
+  const id = input.dataset.upload, files = [...input.files], say = t => { const s = $(`#s-${id}`); s.textContent = t; s.dataset.said = '1'; }; if (!files.length) return;
+  say('Reading');
+  try {
+    const got = { account: id, daily: [], posts: [] }, empty = [];
+    for (const f of files) { const r = await openFile(f); if (!r.daily.length && !r.posts.length) empty.push(f.name); got.daily.push(...r.daily); got.posts.push(...r.posts); }
+    if (!got.daily.length && !got.posts.length) return say(`No LinkedIn numbers found in ${empty.join(', ')}. Use the file LinkedIn makes when you click Export.`);
+    const res = await fetch('/api/social', { method: 'POST', headers: { 'content-type': 'application/json', 'x-dashboard': '1' }, body: JSON.stringify(got) }), out = await res.json();
+    if (!res.ok) return say(out.error);
+    await load(); const dates = got.daily.map(d => d.date).sort();
+    say(`Added ${plural(out.days, 'day')}${dates.length ? ` (${day(dates[0])} to ${day(dates.at(-1))})` : ''} and ${plural(out.posts, 'post')}.${empty.length ? ` Nothing usable in ${empty.join(', ')}.` : ''}`);
+  } catch { say('That file could not be read. Use the .xls or .xlsx file LinkedIn makes when you click Export.'); }
+}
+document.addEventListener('change', e => { if (e.target.dataset?.upload) upload(e.target); });
 
 // The Links tab. [name on screen, utm_source, utm_medium, default campaign, group name in reports]
 const WHERE = [['LinkedIn post', 'linkedin', 'social', 'post', 'LinkedIn'], ['LinkedIn profile', 'linkedin', 'social', 'profile', 'LinkedIn'], ['LinkedIn message', 'linkedin', 'social', 'message', 'LinkedIn'], ['Outreach email', 'outreach', 'email', 'outreach'], ['Email signature', 'signature', 'email', 'signature'], ['Newsletter', 'newsletter', 'email', 'newsletter'], ['Facebook post', 'facebook', 'social', 'post', 'Facebook'], ['Proposal or PDF', 'proposal', 'document', 'proposal'], ['QR code or print', 'print', 'qr', 'print']];
@@ -263,8 +311,8 @@ function skipLinks() {
 function draw() {
   press(); if (!ui.data) return;
   const t = totals(), at = page();
-  $('#body').hidden = $('#lead').hidden = at !== 'overview'; $('#data').hidden = at !== 'data'; $('#links').hidden = at !== 'links'; document.body.classList.toggle('dense', at === 'data');
-  lead(t); if (at === 'data') return dense(); if (at === 'links') return links();
+  $('#body').hidden = $('#lead').hidden = at !== 'overview'; $('#data').hidden = at !== 'data'; $('#links').hidden = at !== 'links'; $('#social').hidden = at !== 'social'; document.body.classList.toggle('dense', at === 'data');
+  lead(t); if (at === 'data') return dense(); if (at === 'links') return links(); if (at === 'social') return social();
   alerts(); kpis(t); chart(t); pair(t); notes(t); table(t); detail(); messages(); skipLinks();
 }
 async function load() {
@@ -298,7 +346,7 @@ $('#refresh').addEventListener('click', async e => {
   b.disabled = false; b.textContent = 'Update now';
 });
 let w = innerWidth;
-addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; if (ui.data && page() === 'overview') { chart(totals()); pair(totals()); } } });
+addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; if (ui.data && ['overview', 'social'].includes(page())) draw(); } });
 addEventListener('hashchange', () => { scrollTo(0, 0); draw(); });
 setInterval(() => { if (!document.hidden) load(); }, 15 * 60_000);
 press(); load();

@@ -1,8 +1,9 @@
 import { allowed } from './access.ts';
 import { findProperty, googleToken, pullGa4, SyncError, type Snapshot, type Totals } from './ga4.ts';
+import { importFile, socialReport, syncSocial } from './social.ts';
 import { EVENTS, PERIODS, SITES, type Site } from './sites.ts';
 
-type Secrets = { GA4_SERVICE_ACCOUNT?: string };
+type Secrets = { GA4_SERVICE_ACCOUNT?: string; META_TOKEN?: string };
 type E = Env & Secrets;
 type SyncRow = { site: string; state: string; message: string; tried_at: number; ok_at: number | null; property_id: string | null; time_zone: string | null };
 
@@ -97,7 +98,7 @@ export async function report(env: E, days: number, now = Date.now()) {
   });
   const saved = await env.DB.prepare('SELECT site, created_at, name, email, company, body, emailed FROM leads ORDER BY created_at DESC LIMIT 10').all<{ site: string; created_at: number; name: string; email: string; company: string; body: string; emailed: number }>();
   const messages = saved.results.map(m => ({ ...m, site: SITES.find(s => s.id === m.site)?.name ?? m.site, color: SITES.find(s => s.id === m.site)?.color ?? null }));
-  return { days, sites, messages };
+  return { days, sites, messages, social: await socialReport(env, days, now) };
 }
 
 const HEADERS = {
@@ -122,8 +123,15 @@ export default {
       const last = await env.DB.prepare('SELECT MAX(tried_at) AS t FROM sync').first<{ t: number | null }>();
       const wait = 60_000 - (Date.now() - (last?.t ?? 0));
       if (wait > 0) return reply({ error: `Just updated. Try again in ${Math.ceil(wait / 1000)} seconds.` }, 429);
-      await syncAll(env);
+      await syncAll(env); await syncSocial(env);
       return reply({ ok: true });
+    }
+    if (url.pathname === '/api/social' && req.method === 'POST') {
+      if (req.headers.get('x-dashboard') !== '1') return reply({ error: 'Not allowed' }, 403);
+      const raw = await req.text(); if (raw.length > 3_000_000) return reply({ error: 'That file is too large.' }, 413);
+      let body: unknown; try { body = JSON.parse(raw); } catch { return reply({ error: 'That file could not be read.' }, 400); }
+      const done = await importFile(env, body);
+      return done ? reply(done) : reply({ error: 'That file has no LinkedIn numbers in it.' }, 400);
     }
     if (url.pathname.startsWith('/api/')) return reply({ error: 'Not found' }, 404);
     const res = await env.ASSETS.fetch(req);
@@ -131,5 +139,6 @@ export default {
     for (const [k, v] of Object.entries(HEADERS)) out.headers.set(k, v);
     return out;
   },
-  async scheduled(_event, env): Promise<void> { await syncAll(env); },
+  // Social has its own run, so the two together stay under Cloudflare's limit on outside requests per run.
+  async scheduled(event, env): Promise<void> { await (event.cron.startsWith('37') ? syncSocial(env) : syncAll(env)); },
 } satisfies ExportedHandler<E>;
