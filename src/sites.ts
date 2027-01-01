@@ -4,6 +4,8 @@ export type Site = {
   ga4?: { measurementId: string; propertyId?: string }; // propertyId is looked up from the measurement ID when left out
   clarity?: string;                                      // Clarity project ID, linked from the site's detail view
   color: string;
+  ownCities?: string[]; // visits from here are not counted as real. Left out: OWN_CITIES in src/ga4.ts
+  steps?: string[];     // event names between a visit and a lead, in order, shown in the site's detail view
 };
 
 // Colors: checked with the dataviz validator for color-blind separation, all pairs, on white.
@@ -17,10 +19,15 @@ export const SITES: Site[] = [
   { id: 'connorhaney', name: 'connorhaney.com', url: 'https://connorhaney.com',
     ga4: { measurementId: 'G-W10NHRFTLS', propertyId: '571638848' },
     color: '#1f8a70' },
+  // The website and its estimate tool share one GA4 property. Broomfield counts here: homes there are possible customers.
+  { id: 'fortynorth', name: 'Forty North', url: 'https://fortynorthenergy.com',
+    ga4: { measurementId: 'G-G35H555VKL' }, ownCities: [], steps: ['estimate_started', 'estimate_viewed'],
+    color: '#8c2f6b' },
 ];
 
-// What the GA4 event names mean. A lead reached you; intent is someone who started but may not have finished.
-export const EVENTS: Record<string, { kind: 'lead' | 'intent' | 'sale'; label: string }> = {
+// What the GA4 event names mean. A lead reached you; intent is someone who started but may not have finished;
+// a step is progress on the site itself, before any contact, and is never added to the other counts.
+export const EVENTS: Record<string, { kind: 'lead' | 'intent' | 'sale' | 'step'; label: string }> = {
   generate_lead:     { kind: 'lead', label: 'Form sent' },
   form_submitted:    { kind: 'lead', label: 'Form sent' },
   booking_completed: { kind: 'lead', label: 'Call booked' },
@@ -28,6 +35,9 @@ export const EVENTS: Record<string, { kind: 'lead' | 'intent' | 'sale'; label: s
   contact_started:   { kind: 'intent', label: 'Started an email to you' },
   begin_checkout:    { kind: 'intent', label: 'Started checkout' },
   purchase:          { kind: 'sale', label: 'Paid' },
+  estimate_started:  { kind: 'step', label: 'Entered an address' },
+  estimate_viewed:   { kind: 'step', label: 'Saw a price' },
+  estimate_by_hand:  { kind: 'step', label: 'Roof needs a quote by hand' },
 };
 export const PERIODS = [7, 30, 90] as const;
 

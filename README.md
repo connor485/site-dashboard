@@ -27,6 +27,9 @@ keeps the history in a D1 database, and only answers people signed in through Cl
 4. GA4, Admin, Property access management: add the service account's email as Viewer on each property.
 5. Worker settings, Variables and Secrets: add secret `GA4_SERVICE_ACCOUNT` with the whole JSON file as its value.
 
+Forty North's entry has a blank measurement ID until its GA4 property exists: fill it in, then do step 4. Its website and
+estimate tool send `estimate_started`, `estimate_viewed`, `estimate_by_hand` and `generate_lead`, and never an address.
+
 To add a site, add it to `src/sites.ts` and repeat step 4 for its property.
 
 ## Form receiver

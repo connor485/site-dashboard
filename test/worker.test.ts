@@ -2,8 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker, { report, syncAll } from '../src/index.ts';
 import { RETRY } from '../src/ga4.ts';
-import { AUD, environment, install, pass, type World } from './fake.ts';
+import { SITES } from '../src/sites.ts';
+import { AUD, FORTY, environment, install, pass, type World } from './fake.ts';
 
+const forty = SITES.find(s => s.id === 'fortynorth')!, entered = forty.ga4!.measurementId;
+forty.ga4!.measurementId = FORTY;
 console.log = console.warn = console.error = () => {};
 const world = (o: Partial<World> = {}): World => { const w = { visits: () => 10, events: () => ({}), calls: [], ...o }; install(w); return w; };
 const get = async (env: any, path: string, token?: string, init: any = {}) => worker.fetch!(new Request('https://d.test' + path, { ...init, headers: { ...(token ? { 'cf-access-jwt-assertion': token } : {}), ...init.headers } }) as any, env, {} as any);
@@ -88,7 +91,7 @@ test('real visits come only from the bot-filtered figures, and add up', async ()
 });
 test('all sites update side by side', async () => {
   world(); const env = environment(); await syncAll(env);
-  assert.deepEqual((await report(env, 30)).sites.map(s => s.state), ['ok', 'ok', 'ok']);
+  assert.deepEqual((await report(env, 30)).sites.map(s => s.state), ['ok', 'ok', 'ok', 'ok']);
 });
 test('the breakdowns keep bots apart and follow the chosen period', async () => {
   world({ visits: () => 100 }); const env = environment(); await syncAll(env);
@@ -117,9 +120,24 @@ test('a missed hour stays quiet, three hours behind does not, and the reason is 
   assert.equal(later.length, 1); assert.equal(later[0].state, 'error');
   assert.match((env.DB as any).raw.prepare('SELECT detail FROM sync_errors').get().detail, /^429 /);
 });
-test('every real-visit question to Google leaves out Broomfield, on every site', async () => {
+test('every real-visit question to Google leaves out Broomfield, except for Forty North', async () => {
   world(); const real = globalThis.fetch, asked: Record<string, boolean[]> = {};
   globalThis.fetch = (async (i: any, o: any) => { const id = /properties\/(\d+):/.exec(String(i))?.[1]; if (id) for (const r of JSON.parse(o.body).requests) if (r.dimensionFilter?.andGroup) (asked[id] ??= []).push(JSON.stringify(r.dimensionFilter).includes('"Broomfield"')); return real(i, o); }) as any;
   await syncAll(environment());
-  assert.equal(Object.keys(asked).length, 3); assert.ok(Object.values(asked).flat().every(Boolean));
+  assert.equal(Object.keys(asked).length, 4);
+  for (const [id, out] of Object.entries(asked)) assert.ok(out.length && out.every(x => x === (id !== '333')), id);
+});
+test('Forty North waits for its measurement ID without disturbing the other sites', async () => {
+  assert.match(entered, /^$|^G-[A-Z0-9]{8,12}$/);
+  forty.ga4!.measurementId = '';
+  try {
+    world(); const env = environment(); await syncAll(env); const r = await report(env, 30);
+    assert.deepEqual(r.sites.map(s => s.state), ['ok', 'ok', 'ok', 'setup']); assert.match(r.sites[3].message, /measurement ID/);
+  } finally { forty.ga4!.measurementId = FORTY; }
+});
+test('steps on the site are shown apart from contact and leads', async () => {
+  world({ events: (p, a) => p === '333' && a === 2 ? { estimate_started: 9, estimate_viewed: 6, estimate_by_hand: 1, generate_lead: 2 } : {} }); const env = environment();
+  await syncAll(env); const r = await report(env, 30), s = r.sites[3];
+  assert.deepEqual(s.steps, [{ label: 'Entered an address', value: 9 }, { label: 'Saw a price', value: 6 }]);
+  assert.deepEqual([s.current.leads, s.current.intent, s.current.sales], [2, 0, 0]); assert.deepEqual(r.sites[0].steps, []);
 });

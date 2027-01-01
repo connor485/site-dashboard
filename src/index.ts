@@ -15,11 +15,11 @@ async function syncSite(env: E, site: Site, token: string | null, tokenError: un
   const known = await env.DB.prepare('SELECT * FROM sync WHERE site = ?').bind(site.id).first<SyncRow>();
   const now = Date.now();
   try {
-    if (!site.ga4) throw new SyncError('setup', 'This site has no visitor tracking yet. Add its GA4 measurement ID.');
+    if (!site.ga4?.measurementId) throw new SyncError('setup', 'This site has no visitor tracking yet. Add its GA4 measurement ID.');
     if (tokenError) throw tokenError;
     const property = site.ga4.propertyId ?? known?.property_id ?? await findProperty(token!, site.ga4.measurementId);
     // First run loads about 13 months; after that only the last few days, which GA4 is still revising.
-    const pull = await pullGa4(token!, property, known?.ok_at ? 7 : 400);
+    const pull = await pullGa4(token!, property, known?.ok_at ? 7 : 400, site.ownCities);
     const since = addDays(dayIn(pull.timeZone, now), -7);
     await env.DB.batch([
       env.DB.prepare('DELETE FROM events WHERE site = ? AND date >= ?').bind(site.id, known?.ok_at ? since : '0'),
@@ -93,6 +93,7 @@ export async function report(env: E, days: number, now = Date.now()) {
       previous: { ...(snap?.previous ?? NONE), leads: count('lead', prevFirst, addDays(first, -1)), intent: count('intent', prevFirst, addDays(first, -1)) },
       series: line(first), before: line(prevFirst),
       sources: snap?.sources ?? [], pages: snap?.pages ?? [], mix: snap?.mix ?? null, hours: snap?.hours ?? null, tagged: snap?.links ?? [],
+      steps: (site.steps ?? []).map(name => ({ label: EVENTS[name].label, value: ev.filter(r => r.name === name && r.date >= first && r.date <= last).reduce((n, r) => n + r.count, 0) })),
       events: names.map(label => { const m = ev.filter(r => EVENTS[r.name].label === label && r.date >= first && r.date <= last); return { label, kind: EVENTS[m[0].name].kind, value: m.reduce((n, r) => n + r.count, 0) }; }),
     };
   });

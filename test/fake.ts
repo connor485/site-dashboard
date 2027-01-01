@@ -38,6 +38,7 @@ export async function pass(over: Record<string, unknown> = {}, forged = false) {
   return `${p}.${Buffer.from(sig).toString('base64url')}`;
 }
 
+export const FORTY = 'G-FORTYTEST'; // stands in for Forty North's measurement ID
 // visits(property, daysAgo) and event(property, daysAgo) describe a made-up site.
 export type World = { visits: (p: string, ago: number) => number; events: (p: string, ago: number) => Record<string, number>; status?: (p: string) => number; calls: string[]; tokenOk?: boolean; keyVerified?: boolean };
 export function install(w: World) {
@@ -52,9 +53,10 @@ export function install(w: World) {
       w.keyVerified = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', google.publicKey, Buffer.from(s, 'base64url'), new TextEncoder().encode(`${h}.${c}`));
       return w.tokenOk === false ? ok({ error: 'invalid_grant' }, 400) : ok({ access_token: 't' });
     }
-    if (url.includes('/accountSummaries')) return ok({ accountSummaries: [{ propertySummaries: [{ property: 'properties/111' }, { property: 'properties/222' }] }] });
+    if (url.includes('/accountSummaries')) return ok({ accountSummaries: [{ propertySummaries: [{ property: 'properties/111' }, { property: 'properties/222' }, { property: 'properties/333' }] }] });
     if (url.endsWith('/properties/111/dataStreams')) return ok({ dataStreams: [{ webStreamData: { measurementId: 'G-NOTTHIS' } }] });
     if (url.endsWith('/properties/222/dataStreams')) return ok({ dataStreams: [{ webStreamData: { measurementId: 'G-67B9V6Z9G2' } }] });
+    if (url.endsWith('/properties/333/dataStreams')) return ok({ dataStreams: [{ webStreamData: { measurementId: FORTY } }] });
     const m = url.match(/properties\/(\d+):batchRunReports$/);
     if (!m) throw new Error('unexpected request ' + url);
     const p = m[1], status = w.status?.(p) ?? 200;

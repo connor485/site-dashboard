@@ -145,7 +145,8 @@ function table({ now }) {
 }
 
 const source = s => { const known = WHERE.find(w => `${w[1]} / ${w[2]}` === s); if (known) return known[4] ?? known[0]; const [a, b] = s.split(' / '); return a === '(direct)' ? 'Typed in or unknown' : a === '(not set)' ? 'Unknown' : b === 'organic' ? `${a[0].toUpperCase()}${a.slice(1)} search` : b === 'cpc' ? `${a[0].toUpperCase()}${a.slice(1)} ads` : a; };
-const path = p => p === '/' ? 'Home page' : p;
+const PATHS = { '/': 'Home page', '/estimate': 'Estimate tool: address', '/estimate/use': 'Estimate tool: electricity use', '/estimate/result': 'Estimate tool: price', '/estimate/by-hand': 'Estimate tool: quote by hand' };
+const path = p => PATHS[p] ?? p;
 function bars(title, rows, empty) {
   const max = Math.max(1, ...rows.map(r => r.value));
   return `<div><h3>${title}</h3>${rows.length ? `<ul class="bars">${rows.map(r => `<li><div><span title="${esc(r.name)}">${esc(r.name)}</span><b>${r.note ? `<small>${r.note}</small>` : ''}${fmt(r.value)}</b></div><i style="--w:${r.value / max * 100}%"></i></li>`).join('')}</ul>` : `<p>${empty}</p>`}</div>`;
@@ -154,7 +155,7 @@ function detail() {
   const s = ui.data.sites.find(x => x.id === ui.site), el = $('#detail'), c = s.current, none = 'No real visits in this period.';
   el.hidden = !s.hasData; if (el.hidden) return;
   const links = [['Open site', s.url], ['Google Analytics', s.links.ga4], ['Clarity recordings', s.links.clarity]].filter(l => l[1]);
-  const funnel = [['All traffic', c.sessions], ['Real visits', c.real, c.sessions && `${pct(c.real, c.sessions)}% of traffic`], ['Started contact', c.intent], ['Leads', c.leads]].map(([name, value, note]) => ({ name, value, note }));
+  const funnel = [['All traffic', c.sessions], ['Real visits', c.real, c.sessions && `${pct(c.real, c.sessions)}% of traffic`], ...(s.steps.length ? s.steps.map(x => [x.label, x.value]) : [['Started contact', c.intent]]), ['Leads', c.leads]].map(([name, value, note]) => ({ name, value, note }));
   el.innerHTML = `<div class="dh"><h2>${esc(s.name)}</h2>${links.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${t}</a>`).join('')}</div>
     <div class="cols">${bars('From visit to lead', funnel, '')}${bars('Where real visits came from', s.sources.map(x => ({ ...x, name: source(x.name) })), none)}${bars('Pages real visitors saw', s.pages.map(x => ({ ...x, name: path(x.name) })), none)}</div>${socialLine(s)}`;
 }
@@ -289,7 +290,7 @@ function dense(focus) {
   $('#data').innerHTML = `${matrix}
     <div class="filter" role="group" aria-label="Show data for"><span>Below, show</span><button data-only="" aria-pressed="${!ui.only}">All sites</button>${all.map(s => `<button data-only="${s.id}" aria-pressed="${ui.only === s.id}">${esc(s.name)}</button>`).join('')}</div>
     ${ledger}${when}
-    <div class="two">${grid('source', 'Traffic sources', merge('source'), [label('Source', source), ...tail], first)}${grid('city', 'Cities', merge('city'), [label('City', known), ...tail], first, 'Only US cities count as real. Broomfield is left out because those visits are most likely yours. Boardman, The Dalles, Council Bluffs and Ashburn are data centers.')}</div>
+    <div class="two">${grid('source', 'Traffic sources', merge('source'), [label('Source', source), ...tail], first)}${grid('city', 'Cities', merge('city'), [label('City', known), ...tail], first, 'Only US cities count as real. Broomfield is left out, except for Forty North, because those visits are most likely yours. Boardman, The Dalles, Council Bluffs and Ashburn are data centers.')}</div>
     <div class="two">${grid('page', 'Pages', pages, [label('Page', path), ...tail, ...(sites.length > 1 ? [['Site', r => r.s.name, r => td(dot(r.s))]] : [])], first)}
     <div>${grid('device', 'Devices', merge('device'), [label('Device', s => s ? s[0].toUpperCase() + s.slice(1) : 'Unknown'), ...tail], first)}${grid('contact', 'Contact and leads', contact, [['Action', r => r.label, r => td(esc(r.label))], ['Count', r => r.value, r => td(fmt(r.value), 'b')], ['Site', r => r.s.name, r => td(dot(r.s))]], first)}</div></div>`;
   document.querySelector('.ledger .scroll').scrollTop = keep;
