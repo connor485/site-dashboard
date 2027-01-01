@@ -29,6 +29,21 @@ test('each Meta setup problem says what to do, and never touches the website num
   site(); installMeta({ noInsta: true }); const env = environment({ META_TOKEN: 'k' }); await syncSocial(env);
   assert.equal((await of(env, 'ps-facebook')).state, 'ok'); assert.match((await of(env, 'ps-instagram')).message, /business account/);
 });
+test('each business is read with its own key and never with the other one', async () => {
+  site(); installMeta(); const env = environment({ META_TOKEN: 'k', META_TOKEN_FORTYNORTH: 'fk' }); await syncSocial(env);
+  assert.deepEqual(await Promise.all(['ps-facebook', 'ps-instagram', 'fn-facebook', 'fn-instagram'].map(async id => (await of(env, id)).followers)), [41, 63, 7, 3]);
+  site(); installMeta(); const one = environment({ META_TOKEN: 'k' }); await syncSocial(one); // before the new key exists
+  assert.equal((await of(one, 'ps-facebook')).followers, 41); assert.equal((await of(one, 'fn-facebook')).state, 'waiting'); assert.equal((await of(one, 'fn-facebook')).hasData, false);
+});
+test('a problem with one key names that key and leaves the other business alone', async () => {
+  site(); installMeta({ bad: 190 }); const env = environment({ META_TOKEN: 'k', META_TOKEN_FORTYNORTH: 'fk' }); await syncSocial(env);
+  assert.match((await of(env, 'ps-facebook')).message, /replace META_TOKEN in/); assert.equal((await of(env, 'fn-facebook')).followers, 7);
+  const pearl = [{ id: 'P', name: 'Pearl Street Web Company', followers_count: 41, access_token: 'pt' }];
+  site(); installMeta({ forty: pearl }); const mixed = environment({ META_TOKEN: 'k', META_TOKEN_FORTYNORTH: 'fk' }); await syncSocial(mixed);
+  const f = await of(mixed, 'fn-facebook'); assert.equal(f.hasData, false); assert.match(f.message, /cannot see the Forty North page/);
+  site(); installMeta({ bad: 190 }); const swapped = environment({ META_TOKEN_FORTYNORTH: 'k' }); await syncSocial(swapped);
+  assert.match((await of(swapped, 'fn-facebook')).message, /replace META_TOKEN_FORTYNORTH in/);
+});
 test('without a key nothing is asked of Meta', async () => { site(); const asked = installMeta(); await syncSocial(environment()); assert.equal(asked.length, 0); });
 
 const profile = { DISCOVERY: [['Overall Performance', '12/1/2026 - 12/30/2026'], ['Impressions', 900]], ENGAGEMENT: [['Date', 'Impressions', 'Engagements'], ['12/29/2026', 40, 3], ['12/30/2026', '1,060', 5]],
