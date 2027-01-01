@@ -20,9 +20,8 @@ export const SITES: Site[] = [
     ga4: { measurementId: 'G-W10NHRFTLS', propertyId: '571638848' },
     color: '#1f8a70' },
   // The website and its estimate tool share one GA4 property. Broomfield counts here: homes there are possible customers.
-  // measurementId is blank until the property exists. The dashboard then says so and shows no numbers for it.
   { id: 'fortynorth', name: 'Forty North', url: 'https://fortynorthenergy.com',
-    ga4: { measurementId: '' }, ownCities: [], steps: ['estimate_started', 'estimate_viewed'],
+    ga4: { measurementId: 'G-G35H555VKL' }, ownCities: [], steps: ['estimate_started', 'estimate_viewed'],
     color: '#8c2f6b' },
 ];
 
