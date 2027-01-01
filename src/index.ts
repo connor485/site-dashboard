@@ -3,7 +3,7 @@ import { findProperty, googleToken, pullGa4, SyncError, type Snapshot, type Tota
 import { importFile, socialReport, syncSocial } from './social.ts';
 import { EVENTS, PERIODS, SITES, type Site } from './sites.ts';
 
-type Secrets = { GA4_SERVICE_ACCOUNT?: string; META_TOKEN?: string };
+type Secrets = { GA4_SERVICE_ACCOUNT?: string; META_TOKEN?: string; META_TOKEN_FORTYNORTH?: string };
 type E = Env & Secrets;
 type SyncRow = { site: string; state: string; message: string; tried_at: number; ok_at: number | null; property_id: string | null; time_zone: string | null };
 

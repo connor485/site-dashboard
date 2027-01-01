@@ -41,7 +41,8 @@ saves each one to the `leads` table and emails it. Deploy it from this repo with
 
 ## Social accounts
 
-Listed in `SOCIAL` in `src/sites.ts`. Facebook and Instagram are read from Meta every three hours with the `META_TOKEN`
-secret (a system user key that can see the page, entered in the Cloudflare dashboard). LinkedIn comes from its export
+Listed in `SOCIAL` in `src/sites.ts`. Facebook and Instagram are read from Meta every three hours with one
+secret per business, `META_TOKEN` for Pearl Street and `META_TOKEN_FORTYNORTH` for Forty North (each a system user key
+that can see only that page, entered in the Cloudflare dashboard; see `META_PAGES`). LinkedIn comes from its export
 files, read in the browser by `public/linkedin.js` and saved through `POST /api/social`. `public/vendor/xlsx.js` is SheetJS
 0.18.5 (Apache-2.0), used only to open those files; do not open spreadsheets from strangers with it.

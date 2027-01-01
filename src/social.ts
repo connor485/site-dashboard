@@ -1,8 +1,8 @@
 // Facebook and Instagram from Meta's Graph API, LinkedIn from uploaded export files. All of it lands in the same three tables.
 import { SyncError, type Snapshot } from './ga4.ts';
-import { META_PAGE, SITES, SOCIAL } from './sites.ts';
+import { META_PAGES, SITES, SOCIAL } from './sites.ts';
 
-type E = { DB: D1Database; META_TOKEN?: string };
+type E = { DB: D1Database; META_TOKEN?: string; META_TOKEN_FORTYNORTH?: string };
 type Daily = { date: string; metric: string; value: number };
 type Post = { id: string; date: string; text: string; url: string; views: number | null; engagements: number | null };
 // followers is a running level; everything else is counted per day.
@@ -47,7 +47,7 @@ async function fail(env: E, account: string, e: unknown) {
   ]);
 }
 
-async function facebook(env: E, page: any) {
+async function facebook(env: E, account: string, page: any) {
   const today = dayIn(Date.now()), token = page.access_token, missing: string[] = [], daily: Daily[] = [{ date: today, metric: 'followers', value: sum(page.followers_count ?? page.fan_count) }];
   const range = `period=day&since=${add(today, -89)}&until=${add(today, 1)}`;
   for (const [ask, metric] of [['page_media_view', 'views'], ['page_total_media_view_unique', 'reach'], ['page_post_engagements', 'engagements'], ['page_views_total', 'visits']])
@@ -55,15 +55,15 @@ async function facebook(env: E, page: any) {
   const fields = 'id,message,created_time,permalink_url,shares,reactions.limit(0).summary(total_count),comments.limit(0).summary(total_count)';
   const posts = await maybe(graph(token, `${page.id}/posts?limit=50&fields=${fields},insights.metric(post_media_view)`), missing, 'post views') ?? await graph(token, `${page.id}/posts?limit=50&fields=${fields}`);
   // Under 100 likes Meta answers with an empty list rather than an error.
-  await save(env, 'ps-facebook', daily, (posts.data ?? []).map((p: any) => ({ id: p.id, date: dayIn(Date.parse(p.created_time)), text: String(p.message ?? '').slice(0, 300), url: p.permalink_url ?? '',
+  await save(env, account, daily, (posts.data ?? []).map((p: any) => ({ id: p.id, date: dayIn(Date.parse(p.created_time)), text: String(p.message ?? '').slice(0, 300), url: p.permalink_url ?? '',
     views: p.insights?.data?.[0]?.values?.[0]?.value ?? null, engagements: sum(p.reactions?.summary?.total_count, p.comments?.summary?.total_count, p.shares?.count) })),
     daily.some(d => d.metric === 'views') ? '' : 'Facebook shares page views and reach only once a page has 100 likes.');
 }
-async function instagram(env: E, ig: any, token: string) {
+async function instagram(env: E, account: string, ig: any, token: string) {
   const today = dayIn(Date.now()), missing: string[] = [], daily: Daily[] = [{ date: today, metric: 'followers', value: sum(ig.followers_count) }];
   daily.push(...series(await maybe(graph(token, `${ig.id}/insights?metric=reach&period=day&metric_type=time_series&since=${add(today, -28)}&until=${today}`), missing, 'reach'), 'reach'));
   // These come one day per question, so each run does the last two days plus a few older gaps.
-  const have = new Set((await env.DB.prepare("SELECT date FROM social_daily WHERE account = 'ps-instagram' AND metric = 'views'").all<{ date: string }>()).results.map(r => r.date));
+  const have = new Set((await env.DB.prepare("SELECT date FROM social_daily WHERE account = ? AND metric = 'views'").bind(account).all<{ date: string }>()).results.map(r => r.date));
   const want = Array.from({ length: 30 }, (_, i) => add(today, -i)).filter((d, i) => i < 2 || !have.has(d)).slice(0, 10);
   for (const d of want) {
     const r = await maybe(graph(token, `${ig.id}/insights?metric=views,total_interactions,profile_links_taps&period=day&metric_type=total_value&since=${d}&until=${add(d, 1)}`), missing, 'views');
@@ -72,23 +72,27 @@ async function instagram(env: E, ig: any, token: string) {
   }
   const fields = 'id,caption,timestamp,permalink,like_count,comments_count';
   const posts = await maybe(graph(token, `${ig.id}/media?limit=50&fields=${fields},insights.metric(views,saved,shares)`), missing, 'post views') ?? await graph(token, `${ig.id}/media?limit=50&fields=${fields}`);
-  await save(env, 'ps-instagram', daily, (posts.data ?? []).map((p: any) => { const n = (k: string) => p.insights?.data?.find((x: any) => x.name === k)?.values?.[0]?.value; return { id: p.id, date: dayIn(Date.parse(p.timestamp)), text: String(p.caption ?? '').slice(0, 300), url: p.permalink ?? '', views: n('views') ?? null, engagements: sum(p.like_count, p.comments_count, n('saved'), n('shares')) }; }),
+  await save(env, account, daily, (posts.data ?? []).map((p: any) => { const n = (k: string) => p.insights?.data?.find((x: any) => x.name === k)?.values?.[0]?.value; return { id: p.id, date: dayIn(Date.parse(p.timestamp)), text: String(p.caption ?? '').slice(0, 300), url: p.permalink ?? '', views: n('views') ?? null, engagements: sum(p.like_count, p.comments_count, n('saved'), n('shares')) }; }),
     missing.includes('views') ? 'Instagram did not share daily views for this account yet.' : '');
 }
 
 export async function syncSocial(env: E): Promise<void> {
-  if (!env.META_TOKEN) return;
-  let page: any;
-  try {
-    const pages = (await graph(env.META_TOKEN.trim(), 'me/accounts?limit=100&fields=id,name,followers_count,fan_count,access_token,instagram_business_account{id,username,followers_count}')).data ?? [];
-    page = pages.length === 1 ? pages[0] : pages.find((p: any) => META_PAGE.test(p.name));
-    if (!page) throw new SyncError('setup', pages.length ? 'The Meta key cannot see the Pearl Street page. Assign the page to the system user.' : 'The Meta key cannot see any Facebook page. Assign the Pearl Street page to the system user, then make a new key.');
-  } catch (e) { await fail(env, 'ps-facebook', e); await fail(env, 'ps-instagram', e); return; }
-  try { await facebook(env, page); } catch (e) { await fail(env, 'ps-facebook', e); }
-  try {
-    if (!page.instagram_business_account) throw new SyncError('setup', 'Instagram is not linked to the Facebook page, or is still a personal account. Switch it to a business account and link it.');
-    await instagram(env, page.instagram_business_account, page.access_token);
-  } catch (e) { await fail(env, 'ps-instagram', e); }
+  for (const of of META_PAGES) {
+    const key = env[of.key]?.trim(); if (!key) continue;
+    const failed = (account: string, e: unknown) => fail(env, account, e instanceof SyncError ? new SyncError(e.state, e.message.replace('META_TOKEN', of.key), e.detail) : e);
+    let page: any;
+    try {
+      const pages = (await graph(key, 'me/accounts?limit=100&fields=id,name,followers_count,fan_count,access_token,instagram_business_account{id,username,followers_count}')).data ?? [];
+      // A lone page is used whatever it is called, unless it is another business's page.
+      page = pages.find((p: any) => of.match.test(p.name)) ?? (pages.length === 1 && !META_PAGES.some(o => o !== of && o.match.test(pages[0].name)) ? pages[0] : undefined);
+      if (!page) throw new SyncError('setup', pages.length ? `The Meta key cannot see the ${of.name} page. Assign the page to the system user.` : `The Meta key cannot see any Facebook page. Assign the ${of.name} page to the system user, then make a new key.`);
+    } catch (e) { await failed(of.facebook, e); await failed(of.instagram, e); continue; }
+    try { await facebook(env, of.facebook, page); } catch (e) { await failed(of.facebook, e); }
+    try {
+      if (!page.instagram_business_account) throw new SyncError('setup', 'Instagram is not linked to the Facebook page, or is still a personal account. Switch it to a business account and link it.');
+      await instagram(env, of.instagram, page.instagram_business_account, page.access_token);
+    } catch (e) { await failed(of.instagram, e); }
+  }
 }
 
 // Rows read from a LinkedIn export in the browser. Checked again here, because nothing from a file is trusted.
