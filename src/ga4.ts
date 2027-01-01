@@ -75,17 +75,19 @@ const totals = (r?: Row): Totals => { const [users, sessions, views, engaged] = 
 // Set from the December 2026 traffic: 61 of 220 Solara Pro visits came from Boardman (Amazon), none engaged.
 const BOT_CITIES = ['Boardman', 'The Dalles', 'Council Bluffs', 'Ashburn'];
 // Connor lives here, so these visits are most likely his own. Leads are counted separately and are not affected.
+// A site can set its own list (ownCities in src/sites.ts).
 const OWN_CITIES = ['Broomfield'];
 const BOT_SCREENS = ['800x600', '1024x1024', '1280x1200', '1280x1280', '1600x1200'];
 const inList = (fieldName: string, values: string[]) => ({ filter: { fieldName, inListFilter: { values } } });
-const REAL = { andGroup: { expressions: [
+const real = (own: string[]) => ({ andGroup: { expressions: [
   { filter: { fieldName: 'countryId', stringFilter: { value: 'US' } } },
-  { notExpression: { orGroup: { expressions: [inList('city', [...BOT_CITIES, ...OWN_CITIES]), inList('screenResolution', BOT_SCREENS)] } } },
-] } };
+  { notExpression: { orGroup: { expressions: [inList('city', [...BOT_CITIES, ...own]), inList('screenResolution', BOT_SCREENS)] } } },
+] } });
 const STAYED = [{ name: 'engagedSessions' }];
 const iso = (d: string) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
 
-export async function pullGa4(token: string, property: string, backfillDays: number): Promise<Pull> {
+export async function pullGa4(token: string, property: string, backfillDays: number, ownCities = OWN_CITIES): Promise<Pull> {
+  const REAL = real(ownCities);
   const url = `https://analyticsdata.googleapis.com/v1beta/properties/${property}:batchRunReports`;
   const run = async (requests: unknown[]) => (await google<{ reports: Report[] }>(token, url, { requests })).reports;
   const recent = [{ startDate: `${backfillDays}daysAgo`, endDate: 'today' }];
@@ -126,7 +128,7 @@ export async function pullGa4(token: string, property: string, backfillDays: num
     return rowsIn(b[4], n).filter(x => !x.dimensionValues![1].value.startsWith('(')).map(x => ({ name: key(x), all: Number(x.metricValues[0].value), real: real.get(key(x)) ?? 0 })).filter(x => x.all).sort((x, y) => y.real - x.real || y.all - x.all).slice(0, 60);
   };
   const top = (s: Split): Ranked => s.filter(x => x.real).slice(0, 8).map(x => ({ name: x.name, value: x.real }));
-  const real = new Map((d[0].rows ?? []).map(r => [r.dimensionValues![0].value, Number(r.metricValues[0].value)]));
+  const realDays = new Map((d[0].rows ?? []).map(r => [r.dimensionValues![0].value, Number(r.metricValues[0].value)]));
   const snapshots: Record<number, Snapshot> = {};
   PERIODS.forEach((n, i) => {
     const row = (r: Report, name: string) => r.rows?.find(x => x.dimensionValues?.at(-1)?.value === name);
@@ -138,7 +140,7 @@ export async function pullGa4(token: string, property: string, backfillDays: num
   });
   return {
     timeZone: a[0].metadata?.timeZone ?? 'America/Denver',
-    days: (a[0].rows ?? []).map(r => ({ date: iso(r.dimensionValues![0].value), ...totals(r), real: real.get(r.dimensionValues![0].value) ?? 0 })),
+    days: (a[0].rows ?? []).map(r => ({ date: iso(r.dimensionValues![0].value), ...totals(r), real: realDays.get(r.dimensionValues![0].value) ?? 0 })),
     events: (a[1].rows ?? []).map(r => ({ date: iso(r.dimensionValues![0].value), name: r.dimensionValues![1].value, count: Number(r.metricValues[0].value) })),
     snapshots,
   };
